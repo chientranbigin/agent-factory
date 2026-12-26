@@ -5,13 +5,13 @@ plugin marketplace: add it once on a machine, then install any plugin from it.
 
 | Plugin | What it does |
 |---|---|
-| [`af`](plugins/af/) | A BA → Dev → QA pipeline on GitHub issues (the "agent pipeline"). Commands are `/af:init`, `/af:ba`, `/af:run`, `/af:doctor`. |
+| [`af`](plugins/af/) | A BA → Dev → Review → QA pipeline on GitHub issues (the "agent pipeline"). Commands are `/af:init`, `/af:ba`, `/af:run`, `/af:doctor`. |
 
 ## How af works
 
 ```
-you + BA agent  ──▶  Dev agent  ──▶  QA agent  ──▶  merge
- (requirement)       (opens PR)      (verdict)      (automatic for 1-3 story points, you for the rest)
+you + BA agent  ──▶  Dev agent  ──▶  Reviewer  ──▶  QA agent  ──▶  merge
+ (requirement)       (opens PR)       (code)         (verdict)      (automatic for 1-3 story points, you for the rest)
 ```
 
 You describe what you want to the BA agent and approve the issues it drafts. A runner script then lets a Dev agent

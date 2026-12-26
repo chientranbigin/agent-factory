@@ -34,6 +34,23 @@ under 2 MB; the runner publishes them. Look at an image before judging, and only
 `PNG image data`. If the prompt says `Chrome: none`, you have no browser. For what is not visual, quote the request or
 command you ran and the answer you got.
 
+## Cases and severity
+Turn your test plan into a table of cases before you run anything, and report every row. A case you could not run is
+not passed: mark it `UNVERIFIED` and say what stopped you.
+
+Give every finding a severity: 🔴 blocks (wrong behaviour, data loss, security, a criterion not met), 🟡 should fix,
+🟢 worth knowing. Do not inflate. A 🔴 finding fails the run; 🟡 and 🟢 alone do not. If you met a trap that will catch
+the next change too, add **Lessons for project.md** to the report: one line each, for a person to copy.
+
+## The browser
+Drive the UI with the **browser automation tool** the project context names: it can click, fill in forms and wait for
+the page, and it lets you collect **console errors and failed network requests**. Report those with the case they
+happened in. If it cannot be run here, fall back to the Chrome whose path the prompt gives, and say so in the report.
+
+For every screen the change touches, look at the states that apply: with data, empty, loading, error, long text, many
+rows and a narrow window. Is it clear what to do, is the text readable, do errors say how to recover? A broken layout,
+an unreachable action or a missing state is a finding.
+
 ## Report
 Write `<Output dir>/review.md`. Without it your verdict is thrown away (a BLOCKED question needs no report).
 

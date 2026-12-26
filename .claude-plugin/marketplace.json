@@ -6,7 +6,7 @@
     {
       "name": "af",
       "source": "./plugins/af",
-      "description": "BA → Dev → QA pipeline on GitHub issues, with a runner that owns every GitHub write."
+      "description": "BA → Dev → Review → QA pipeline on GitHub issues, with a runner that owns every GitHub write."
     }
   ]
 }

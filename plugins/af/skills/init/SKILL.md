@@ -1,6 +1,6 @@
 ---
 name: init
-description: Set the BA → Dev → QA agent pipeline up in the current repository (settings, project notes for the agents, issue and PR templates, launcher script). Use when the user wants to install or set up the pipeline in a project.
+description: Set the BA → Dev → Review → QA agent pipeline up in the current repository (settings, project notes for the agents, issue and PR templates, launcher script). Use when the user wants to install or set up the pipeline in a project.
 argument-hint: "[stack: go|node|python|generic] [base branch]"
 disable-model-invocation: true
 ---

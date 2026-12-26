@@ -24,7 +24,9 @@ TODO: list what must never be committed (build output, dependency folders, `.env
 Follow `.github/PULL_REQUEST_TEMPLATE.md` (read it with the Read tool) for the PR body.
 
 ## Visual evidence (QA screenshots)
+QA drives the UI with Playwright (headless), which also works on machines without a desktop. Change this line if the
+project uses another tool, and list the command it needs in `QA_COMMANDS`.
 <!-- With QA_MODE=blackbox the developer puts how to start the app into qa-env/, and QA only uses it. -->
 TODO: if the project has a UI, say exactly how QA starts it with mock or test data and how to take screenshots with
-the Chrome whose path the prompt gives (build command, the command that starts the app, which URL, how to log in).
+Playwright, or else the Chrome whose path the prompt gives (build command, the command that starts the app, which URL, how to log in).
 If it has no UI, replace this whole section with: "This project has nothing that can be screenshotted."

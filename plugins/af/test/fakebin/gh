@@ -49,7 +49,7 @@ api() {
                 out '{"login":"alice"}' ;;
     "GET repos/$REPO_NAME") out "{\"default_branch\":\"${FAKE_DEFAULT_BRANCH:-main}\"}" ;;
     "GET labels")
-      out "$(printf '%s\n' requirement ready in-progress in-review needs-fix qa-passed needs-human points-1 points-2 points-3 points-5 \
+      out "$(printf '%s\n' requirement ready in-progress code-review in-review needs-fix qa-passed needs-human points-1 points-2 points-3 points-5 \
         | grep -vxF "${FAKE_LABELS_MISSING:-@none@}" | jq -R '{name: .}' | jq -sc .)" ;;
     "GET repos/{owner}/{repo}") out "{\"full_name\":\"$REPO_NAME\"}" ;;
     "GET graphql"|"POST graphql")   # refused the way a Claude Code cloud session refuses it: an error body on stdout
