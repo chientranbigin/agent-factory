@@ -927,6 +927,9 @@ t_init_refuses_bad_input() {
 t_fresh_project_runs_end_to_end() {
   bare_project fresh-project; echo "module x" >"$REPO_DIR/go.mod"
   run_init
+  check "init writes the checks of the stack" grep -q 'go vet' "$REPO_DIR/.agents/checks.sh"
+  # the Go toolchain is not needed to test the runner
+  ( cd "$REPO_DIR" && echo 'test -f feature.txt || test -f go.mod' >.agents/checks.sh && git commit -qam checks && git push -q origin main )
   # init sets black-box QA, so the project needs a qa-env/ (normally the developer's first task)
   qa_env_files "$REPO_DIR"; git -C "$REPO_DIR" push -q origin main
   queue dev ok; mkdir -p "$E/tmp"
@@ -1573,6 +1576,95 @@ t_review_in_a_session() {
 t_review_is_off_without_the_setting() {
   new_env review-off 5; queue dev ok
   run_once; eq "straight to qa" "$(labels)" "in-review,points-5"
+}
+
+t_code_notes_never_reach_blackbox_qa() {
+  blackbox_env code-notes 5; EXTRA_ENV+=(REVIEW_STEP=1); queue dev ok; queue reviewer ok; queue qc pass
+  ( cd "$REPO_DIR" && mkdir qa-env && echo 'exit 0' >qa-env/up.sh && echo 'Use the app.' >qa-env/README.md \
+      && git add -A && git commit -qm qa-env && git push -q origin main )
+  echo 'NOTE-ABOUT-THE-CODE' >"$REPO_DIR/.agents/code-notes.md"
+  run_once; run_once; run_once
+  has "dev reads the notes" "$(cat "$FAKE/last-prompt.dev")" "NOTE-ABOUT-THE-CODE"
+  has "reviewer reads the notes" "$(cat "$FAKE/last-prompt.reviewer")" "NOTE-ABOUT-THE-CODE"
+  has "black-box QA ran" "$(cat "$FAKE/last-prompt.qc")" "Project context"
+  hasnt "black-box QA does not get them" "$(cat "$FAKE/last-prompt.qc")" "NOTE-ABOUT-THE-CODE"
+}
+
+# The project's checks live in the runner's checkout, never on the branch.
+checks_env() { # name checks-script
+  new_env "$1" 5
+  ( cd "$REPO_DIR" && printf '%s\n' "$2" >.agents/checks.sh && git add -A && git commit -qm checks && git push -q origin main )
+}
+
+t_checks_pass_before_push() {
+  checks_env checks-pass 'test -f feature.txt && echo "token=${GH_TOKEN:-none} ci=$CI" >"'"$ROOT_TMP"'/checks.env"'
+  EXTRA_ENV=(GH_TOKEN=secret); queue dev ok; run_once
+  eq "pushed" "$(labels)" "in-review,points-5"
+  eq "no token, CI set" "$(cat "$ROOT_TMP/checks.env")" "token=none ci=true"
+  has "dev is told the checks" "$(cat "$FAKE/last-prompt.dev")" "Checks before the push"
+  check "no checkout left behind" test ! -e "$REPO_DIR/.worktrees/checks-1"
+}
+
+t_failing_checks_push_nothing_and_the_work_is_kept() {
+  checks_env checks-fail 'test -f feature-fix.txt || { echo LINT-ERROR-7; exit 1; }'
+  queue dev ok; run_once
+  eq "back in the queue" "$(labels)" "points-5,ready"
+  eq "no PR" "$(prs)" 0
+  check "nothing pushed" bash -c '! git --git-dir="$1" rev-parse --verify -q refs/heads/agent/issue-1' _ "$ORIGIN"
+  has "says why" "$(comments)" "the checks failed (exit code 1)"
+  check "commits kept" git -C "$REPO_DIR" rev-parse --verify -q refs/agent-pipeline/unpushed/issue-1
+  has "output kept" "$(cat "$REPO_DIR/.agent-state/checks/issue-1.log")" "LINT-ERROR-7"
+  # the second run adds nothing that fixes it: the kept commits are checked again, not thrown away
+  queue dev nocommit; run_once
+  eq "still not pushed" "$(prs)" 0
+  has "dev is told to fix it" "$(cat "$FAKE/last-prompt.dev")" "were NOT pushed"
+  ( cd "$REPO_DIR" && echo true >.agents/checks.sh && git commit -qam fixed && git push -q origin main )
+  queue dev nocommit; run_once
+  eq "kept work is pushed once the checks pass" "$(labels)" "in-review,points-5"
+  eq "it is the first run's commit" "$(branch_files)" "feature.txt"
+  check "ref removed" bash -c '! git -C "$1" rev-parse --verify -q refs/agent-pipeline/unpushed/issue-1' _ "$REPO_DIR"
+}
+
+t_uncommitted_files_do_not_satisfy_the_checks() {
+  checks_env checks-clean 'test -f feature.txt'
+  queue dev dirty-only; run_once
+  eq "not pushed" "$(prs)" 0
+}
+
+t_loosening_the_rules_is_refused() {
+  checks_env checks-rules true
+  EXTRA_ENV=('CHECK_RULES=(^|/)eslint\.config\.mjs$'); queue dev "ok-path:eslint.config.mjs"; run_once
+  eq "rules file: no PR" "$(prs)" 0
+  has "rules file: says why" "$(comments)" "files that hold the check rules"
+  checks_env checks-silencer true
+  EXTRA_ENV=('CHECK_SILENCERS=^feature [0-9]'); queue dev ok; run_once
+  eq "silencer: no PR" "$(prs)" 0
+  has "silencer: says why" "$(comments)" "switch a check off"
+}
+
+t_failed_checks_fail_the_review_even_on_pass() {
+  checks_env checks-review 'if [ -f "'"$ROOT_TMP"'/break" ]; then echo MERGED-FAILURE-9; exit 1; fi'
+  rm -f "$ROOT_TMP/break"; EXTRA_ENV=(REVIEW_STEP=1); queue dev ok; queue reviewer ok
+  run_once; eq "after dev" "$(labels)" "code-review,points-5"
+  : >"$ROOT_TMP/break"; run_once
+  eq "review fails" "$(labels)" "needs-fix,points-5"
+  has "reviewer is told" "$(cat "$FAKE/last-prompt.reviewer")" "checks.sh on it: FAILED"
+  has "dev will read why" "$(jq -r '.reviews[].body' "$FAKE/state.json")" "MERGED-FAILURE-9"
+  rm -f "$ROOT_TMP/break"
+}
+
+t_doctor_reports_the_checklist() {
+  new_env checklist-state 5
+  run_once doctor; has "never set up" "$OUTPUT" "never set up against the af checklist"
+  local v id; v=$(sed -n 's/^checklist-version: *//p' "$SRC/templates/checklist.md")
+  { echo "checklist-version: $v"
+    for id in $(sed -n 's/^| \([QTBSR][0-9]*\) |.*/\1/p' "$SRC/templates/checklist.md"); do echo "| $id | n/a | test |"; done
+  } >"$REPO_DIR/.agents/checklist.md"
+  run_once doctor; has "complete" "$OUTPUT" "cover checklist version $v"
+  sed -i.bak '/^| Q3 /d' "$REPO_DIR/.agents/checklist.md"
+  run_once doctor; has "item missing" "$OUTPUT" "without a line"
+  sed -i.bak 's/^checklist-version: .*/checklist-version: 0/' "$REPO_DIR/.agents/checklist.md"
+  run_once doctor; has "behind" "$OUTPUT" "follow checklist version 0"
 }
 
 for TEST_CLI in $CLIS; do

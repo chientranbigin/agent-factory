@@ -78,6 +78,40 @@ review worktree is pushed.
 `init` turns it on. A project set up earlier keeps the old flow until it adds `REVIEW_STEP=1` to `.agents/config` and
 runs `run.sh labels` again.
 
+## Checks before a push (`.agents/checks.sh`)
+When the dev agent says DONE, the runner does not take its word for it. Before anything is pushed:
+
+1. **The rules may not be loosened.** A branch that changes a file matching `CHECK_RULES` (lint and test
+   configuration), or adds more lines matching `CHECK_SILENCERS` (`eslint-disable`, `.skip`, `//nolint`) than it
+   removes, is not pushed. For an issue that is about the rules, run it with the setting empty (`CHECK_RULES= run.sh once`).
+2. **`.agents/checks.sh` must exit 0.** The script comes from the runner's checkout, and runs on the committed work in
+   a clean checkout, with `CI=true`, without the GitHub and model tokens, at most `CHECKS_TIMEOUT` (default 20m).
+
+When either fails, the issue goes back to the queue and the run counts as an attempt. The commits stay in this clone
+(`refs/agent-pipeline/unpushed/issue-N`) with the output in `.agent-state/checks/issue-N.log`, and the next dev run
+gets both and fixes them. `run.sh reset N` throws them away.
+
+Know this before you rely on it:
+- The machine needs what the checks need (a database for integration tests, the right language version). A check that
+  cannot pass here uses up the attempts of every issue: run `bash .agents/checks.sh` on the base branch first.
+- A clean checkout has no ignored files such as `.env`. The script has to create the settings the tests need.
+- The script runs code of the branch on your machine. That is not a sandbox.
+- Files the scripts of the branch control (such as `package.json`) can still be weakened: call the tools directly in
+  `checks.sh`, and the reviewer agent has to catch the rest.
+- Test files that the QA agent adds are not checked this way; CI is what covers them.
+- A project set up earlier has no `checks.sh`, so nothing changes until you add it (`doctor` warns).
+
+The reviewer stage (`REVIEW_STEP=1`) runs the same script on the change merged with the base branch. A failure there
+fails the review whatever the reviewer says. The developer cannot merge the base branch, so a failure that only shows
+after merging ends in `needs-human` once the attempts are used up.
+
+### The checklist, and projects that have af already
+`templates/checklist.md` says what every project has to check (code, tests, coverage, dependencies, secrets,
+security) without naming a tool. `/af:checks` has the AI set the project up against it, prove each check by breaking
+it on purpose, record the result in `.agents/checklist.md` and open a pull request. `init` offers it for a new
+project. For a project set up earlier, update the plugin, then `run.sh doctor` says whether the checks are missing or
+behind the checklist; `doctor` changes nothing, run `/af:checks` to upgrade.
+
 ## Black-box QA (`QA_MODE=blackbox`)
 QA works like a tester outside the team: it gets the issue and the running app, never the source code. No extra agent
 run: the QA job uses the role `agents/qc.md` instead of `agents/qa.md`.
@@ -113,7 +147,9 @@ How strong the separation is:
 | File | Holds | Read by |
 |---|---|---|
 | `.agents/config` | Branch name, which commands agents may run (`AGENT_COMMANDS`, `QA_COMMANDS`), protected paths (`AUTO_MERGE_DENY`), which files QA may add (`TEST_FILE_REGEX`), limits, `QA_MODE`. Plain `KEY=value` lines: it is parsed, never executed, unknown keys are refused, and an environment variable of the same name wins | the runner |
+| `.agents/checks.sh` | Build, lint and test commands that must pass before a push | the runner |
 | `.agents/project.md` | What the project is, how to run the checks, the PR template, how to take screenshots | put into every agent prompt |
+| `.agents/code-notes.md` (optional) | Traps in the code that the reviewer or QA reported and you want remembered | put into the dev, reviewer and code QA prompts, never into black-box QA |
 | the plugin's `agents/{dev,qa,ba}.md` | The roles. Nothing in them names a language, a framework or a branch. They live in the plugin, outside the project repository | the runner copies the role into each worktree; the BA is `claude --agent af:ba` |
 
 The runner reads all of these from **its own checkout, never from a pull request branch**, so a PR cannot rewrite

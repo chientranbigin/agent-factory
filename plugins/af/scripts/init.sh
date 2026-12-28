@@ -6,6 +6,7 @@
 # Creates (all inside the repository, nothing outside it):
 #   .agents/config                          pipeline settings, from the preset of the stack
 #   .agents/project.md                      facts for the agents (checks, risks, how to take screenshots), to be completed
+#   .agents/checks.sh                       build, lint and test commands that must pass before a push (go, node, python)
 #   .github/ISSUE_TEMPLATE/requirement.yml  the issue form the BA agent follows
 #   .github/PULL_REQUEST_TEMPLATE.md
 #   scripts/agents/run.sh                   launcher that finds this plugin and runs its runner
@@ -77,6 +78,7 @@ put "$tmp/config" .agents/config
 
 awk -v checks="$checks" '{ if ($0 == "@CHECKS@") print checks; else print }' "$T/project.md" >"$tmp/project.md"
 put "$tmp/project.md" .agents/project.md
+if [[ -f $T/checks/$stack.sh ]]; then put "$T/checks/$stack.sh" .agents/checks.sh; fi
 
 put "$T/github/ISSUE_TEMPLATE/requirement.yml" .github/ISSUE_TEMPLATE/requirement.yml
 put "$T/github/ISSUE_TEMPLATE/config.yml" .github/ISSUE_TEMPLATE/config.yml
@@ -114,7 +116,7 @@ if ((${#kept[@]})); then printf '  kept     %s (already there; --force overwrite
 cat <<NEXT
 
 Next:
-  1. Complete .agents/project.md (every TODO) and check .agents/config. In $assistant, /af:init does this for you.
+  1. Complete .agents/project.md (every TODO), check .agents/config and .agents/checks.sh (it must pass on $base). In $assistant, /af:init does this for you.
   2. Review, commit and merge these files into $base through a pull request (they are protected paths: a human merges them).
   3. On the machine that will run the pipeline, on $base and up to date:
        scripts/agents/run.sh labels      # one time: creates the pipeline labels on GitHub
@@ -122,6 +124,7 @@ Next:
        DRY_RUN=1 scripts/agents/run.sh once
        scripts/agents/run.sh selftest    # one tiny model call: proves what the agents may and may not do
        AUTO_MERGE=0 scripts/agents/run.sh once     # first live run: nothing is merged by the script
-  4. Write requirements with the BA agent: $ba   (in a cloud session: /af:ba)
+  4. Set up lint, test and security checks against the af checklist: /af:checks (in $assistant)
+  5. Write requirements with the BA agent: $ba   (in a cloud session: /af:ba)
   Cloud: see "Run it in the cloud" in the plugin's README.
 NEXT

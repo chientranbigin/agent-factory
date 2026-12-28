@@ -13,6 +13,7 @@ What the plugin gives you:
 | `scripts/run.sh` | The runner: owns labels, pushes, pull requests, QA reviews, screenshots, merging of small green PRs. |
 | `scripts/init.sh`, skill `/af:init` | Sets the pipeline up in any repository (Go, Node, Python or generic presets). |
 | skill `/af:ba` | The BA agent inside the current conversation, also in a cloud session. |
+| skill `/af:checks` | Sets up or upgrades the project's build, lint, test and security checks against `templates/checklist.md`, then opens a pull request. |
 | skill `/af:run` | The current session gives each job to a dev or QA **sub-agent** until no issue is left (at most 200 jobs). No extra CLI or login. |
 | skill `/af:doctor`, `run.sh doctor`, `run.sh selftest` | Checks before running: tools, logins, branch, labels, and what the real agent CLI is allowed to do. |
 | `templates/` | Issue form, PR template, per-stack settings, project notes skeleton, launcher. |

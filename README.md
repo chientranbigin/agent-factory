@@ -5,7 +5,7 @@ plugin marketplace: add it once on a machine, then install any plugin from it.
 
 | Plugin | What it does |
 |---|---|
-| [`af`](plugins/af/) | A BA → Dev → Review → QA pipeline on GitHub issues (the "agent pipeline"). Commands are `/af:init`, `/af:ba`, `/af:run`, `/af:doctor`. |
+| [`af`](plugins/af/) | A BA → Dev → Review → QA pipeline on GitHub issues (the "agent pipeline"). Commands are `/af:init`, `/af:checks`, `/af:ba`, `/af:run`, `/af:doctor`. |
 
 ## How af works
 
