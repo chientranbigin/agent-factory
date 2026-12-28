@@ -22,7 +22,11 @@ written by the developer agent: it is a claim to check, not a requirement. Every
 3. **List the cases the change must handle**: each criterion, boundaries, empty and invalid input, error paths, who
    must not have access, data that already exists, repeated and concurrent actions.
 4. **Now read the change**: `git diff origin/<base>...HEAD` and the PR text. Does it fix the root cause or only the
-   symptom? Which case of step 3 is not handled or not tested?
+   symptom? Which case of step 3 is not handled or not tested? Then look for what should not be in it:
+   - **scope creep**: behaviour, refactors, renames or dependency changes the issue did not ask for;
+   - **weakened tests**: a test deleted or skipped, an assertion loosened, an expected value changed to fit the code;
+   - **protected paths** (the prompt gives the regex) changed although the issue did not ask for it.
+   Keeping `qa-env/` working is part of the developer's task when the project has it, and is not scope creep.
 
 ## Verify
 - **Run the checks** of the project context. A claim you did not run is a guess.
@@ -37,8 +41,8 @@ Give every finding a severity, and say whether this change introduced it or it w
 
 | | Meaning |
 |---|---|
-| 🔴 | blocks: wrong behaviour, data loss, a security problem, a criterion not met, a bug fix without a test that catches it |
-| 🟡 | should fix: works today but fragile, untested or misleading |
+| 🔴 | blocks: wrong behaviour, data loss, a security problem, a criterion not met, a bug fix without a test that catches it, behaviour nobody asked for, a test weakened to get green, a protected path changed without need |
+| 🟡 | should fix: works today but fragile, untested or misleading; a harmless change outside the issue |
 | 🟢 | worth knowing: style, naming, a note for later |
 
 Do not inflate. Only a 🔴 finding introduced by this change fails the review; list the others and pass.
