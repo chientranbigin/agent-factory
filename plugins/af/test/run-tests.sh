@@ -938,7 +938,7 @@ t_fresh_project_runs_end_to_end() {
   run_once loop
   RUNNER=$saved
   eq "dev then QA through the launcher" "$(labels)" "points-5,qa-passed"
-  eq "QA was black-box" "$(cut -f1 "$FAKE/claude.log" | tr '\n' ' ')" "dev qc "
+  eq "review, then black-box QA" "$(cut -f1 "$FAKE/claude.log" | tr '\n' ' ')" "dev reviewer qc "
   local dev_tools; dev_tools=$(awk -F'\t' '$1 == "dev" {print $2}' "$FAKE/claude.log" | head -1)
   has "the stack's commands are allowed" "$dev_tools" "$(rule go)"
   hasnt "other stacks' commands are not" "$dev_tools" "$(rule npm)"
@@ -1224,7 +1224,7 @@ t_agents_and_skills_are_wellformed() {
     eq "skill $n: name matches the folder" "$(sed -n 's/^name: *//p' "$f" | head -1)" "$n"
     check "skill $n: has a description" grep -q '^description: ' "$f"
   done
-  check "four roles shipped" test "$(ls "$SRC"/agents/*.md | wc -l | tr -d ' ')" = 4
+  check "five roles shipped" test "$(ls "$SRC"/agents/*.md | wc -l | tr -d ' ')" = 5
 }
 
 t_roles_and_skills_name_no_project() {
@@ -1518,6 +1518,61 @@ t_blackbox_in_a_session() {
   run_once next; qa_work; run_once finish 1 "RESULT: FAIL it does nothing"
   eq "failed" "$(labels)" "needs-fix,points-2"
   eq "finish stops the app" "$(tail -1 "$E/env.log")" down
+}
+
+review_env() { new_env "$@"; EXTRA_ENV=(REVIEW_STEP=1); }
+
+t_review_passes_before_qa() {
+  review_env review-pass 5; queue dev ok; queue reviewer ok; queue qa pass
+  run_once; eq "after dev" "$(labels)" "code-review,points-5"
+  other_clone_pushes_to_main
+  ( cd "$REPO_DIR" && git pull -q origin main )
+  run_once; eq "after review" "$(labels)" "in-review,points-5"
+  has "review posted" "$(jq -r '.reviews[].body' "$FAKE/state.json")" "Code looks right"
+  eq "test merge is not pushed" "$(branch_files)" "feature.txt"
+  run_once; eq "after qa" "$(labels)" "points-5,qa-passed"
+  eq "review counter" "$(count review)" 1
+  eq "qa counter" "$(count qa)" 1
+}
+
+t_review_failure_goes_back_to_dev() {
+  review_env review-fail 5; queue dev ok ok; queue reviewer fail ok
+  run_once; run_once; eq "failed" "$(labels)" "needs-fix,points-5"
+  eq "no qa run spent" "$(count qa)" 0
+  run_once; eq "fixed" "$(labels)" "code-review,points-5"
+  has "dev reads the review" "$(cat "$FAKE/last-feedback.md")" "Finding 1"
+  run_once; eq "passed" "$(labels)" "in-review,points-5"
+}
+
+t_review_without_report_is_no_verdict() {
+  review_env review-no-report 5; queue dev ok; queue reviewer no-review
+  run_once; run_once; eq "stays" "$(labels)" "code-review,points-5"
+  has "says why" "$(comments)" "no usable verdict"
+}
+
+t_review_conflict_goes_to_a_human() {
+  review_env review-conflict 5; queue dev ok
+  run_once
+  git clone -q "$ORIGIN" "$E/clash" && ( cd "$E/clash" && echo other >feature.txt && git add -A && git commit -qm clash && git push -q origin main )
+  ( cd "$REPO_DIR" && git pull -q origin main )
+  run_once; eq "human" "$(labels)" "needs-human,points-5"
+  has "says why" "$(comments)" "could not be test-merged"
+}
+
+t_review_in_a_session() {
+  review_env review-session 5; queue dev ok
+  run_once; run_once next
+  eq "a review job" "$(job ACTION)" review
+  eq "agent" "$(job AGENT)" reviewer
+  run_once abort 1; eq "given back" "$(labels)" "code-review,points-5"
+  eq "not counted" "$(count review)" 0
+  run_once next; printf 'ok\n' >"$(dirname "$(job PROMPT_FILE)")/review.md"
+  run_once finish 1 "RESULT: PASS"; eq "passed" "$(labels)" "in-review,points-5"
+}
+
+t_review_is_off_without_the_setting() {
+  new_env review-off 5; queue dev ok
+  run_once; eq "straight to qa" "$(labels)" "in-review,points-5"
 }
 
 for TEST_CLI in $CLIS; do

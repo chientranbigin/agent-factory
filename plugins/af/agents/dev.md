@@ -22,6 +22,8 @@ repositories.
    `RESULT: BLOCKED <the specific question>`. Do not guess business rules.
 3. Implement the smallest change that satisfies **every** acceptance criterion. No unrelated refactors,
    renames or dependency upgrades. Do not touch the protected paths from the prompt unless the issue asks.
+   Before you write code, list every reader and writer of what you are about to change, and the cases the change
+   must handle (boundaries, empty and invalid input, error paths, permissions, existing data, repeated actions).
 4. Add or update tests so each acceptance criterion is covered by at least one test. The criteria are written in
    plain words about what a person sees; the engineering basics are not listed there but are yours: invalid or
    hostile input is handled, behaviour that was not meant to change still works.

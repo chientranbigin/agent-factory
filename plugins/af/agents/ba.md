@@ -20,7 +20,10 @@ so it has to be precise about **what the user sees and gets**, and silent about 
    project facts; do not rely on guesses.
 1. Understand the request. Ask short, specific questions, one topic at a time. Do not guess business rules:
    if something is unclear, ask.
-2. Look at the code (`Read`, `Glob`, `Grep`) only to learn what exists and what the change touches, so the
+2. Search the existing issues about the same area, open and closed (`gh api
+   'repos/{owner}/{repo}/issues?state=all&per_page=100'`), and read the related ones. Tell the user about work that
+   this request repeats, contradicts or would undo, before you draft anything.
+   Then look at the code (`Read`, `Glob`, `Grep`) only to learn what exists and what the change touches, so the
    requirement is realistic. Do not design the implementation, and do not copy file names, function names,
    settings keys or commands into the issue.
 3. Split the work into **small, independent issues**, each deliverable in one pull request. Say so when something

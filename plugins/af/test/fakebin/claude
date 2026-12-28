@@ -97,6 +97,15 @@ elif [[ $role == qc ]]; then
     fail) echo "RESULT: FAIL the button does nothing" ;;
     *) echo "RESULT: PASS" ;;
   esac
+elif [[ $role == reviewer ]]; then
+  ls >"$FAKE_DIR/reviewer.files"
+  case $behaviour in
+    silent) echo "no idea"; exit 0 ;;
+    limit)  echo "You have hit the rate limit, resets at 5pm"; exit 0 ;;
+    no-review) echo "RESULT: PASS" ;;
+    fail) printf 'Finding 1: broken.\n' >"$outdir/review.md"; echo "RESULT: FAIL finding one" ;;
+    *) printf 'Code looks right.\n' >"$outdir/review.md"; echo "RESULT: PASS" ;;
+  esac
 elif [[ $role == qa ]]; then
   cp .claude/agents/qa.md "$FAKE_DIR/qa-role-seen.md" 2>/dev/null || true
   case $behaviour in

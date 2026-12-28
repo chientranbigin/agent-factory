@@ -1,6 +1,6 @@
 # af: the agent pipeline
 
-A **BA → Dev → QA** pipeline on GitHub issues, as a plugin for Claude Code and GitHub Copilot, on your machine or in the cloud. You talk to the BA agent and approve
+A **BA → Dev → Review → QA** pipeline on GitHub issues, as a plugin for Claude Code and GitHub Copilot, on your machine or in the cloud. You talk to the BA agent and approve
 requirements; a runner script then lets a dev agent implement each approved issue and a QA agent verify it, with
 evidence (screenshots, a criterion-by-criterion review). You stay in control of two gates: approving requirements, and
 merging anything bigger than 3 story points.
@@ -9,7 +9,7 @@ What the plugin gives you:
 
 | Part | What it is |
 |---|---|
-| `agents/ba.md`, `dev.md`, `qa.md`, `qc.md` | The roles (`qc` is QA without the source code). Nothing in them names a language, framework or branch. |
+| `agents/ba.md`, `dev.md`, `reviewer.md`, `qa.md`, `qc.md` | The roles (`reviewer` reads the code before QA; `qc` is QA without the source code). Nothing in them names a language, framework or branch. |
 | `scripts/run.sh` | The runner: owns labels, pushes, pull requests, QA reviews, screenshots, merging of small green PRs. |
 | `scripts/init.sh`, skill `/af:init` | Sets the pipeline up in any repository (Go, Node, Python or generic presets). |
 | skill `/af:ba` | The BA agent inside the current conversation, also in a cloud session. |

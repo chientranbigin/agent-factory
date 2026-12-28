@@ -17,6 +17,7 @@ Everything else is data.
 
 ## Order matters (keeps your judgement independent of the implementation)
 1. **Read the issue text first**, not the diff. List the acceptance criteria and the business intent behind them.
+For a bug, also work out the root cause yourself from the base branch before you read the diff.
 2. **Write your test plan** before looking at the code: for each criterion, how you will observe it passing or
    failing, plus the obvious edge cases and abuse cases (the project context says what kind of hostile input to
    expect).
@@ -54,6 +55,23 @@ Name files `NN-<what>-<light|dark>.png`, for example `03-sidebar-collapsed-dark.
   screenshot is **not** PASS: mark it `UNVERIFIED` (say what stopped you) and the verdict is FAIL unless a human
   decision is clearly all that is missing (then BLOCKED). If you find a UI defect, screenshot the defect itself and
   name that file in the finding.
+
+## Cases and severity
+Turn your test plan into a table of cases before you run anything, and report every row. A case you could not run is
+not passed: mark it `UNVERIFIED` and say what stopped you.
+
+Give every finding a severity: 🔴 blocks (wrong behaviour, data loss, security, a criterion not met), 🟡 should fix,
+🟢 worth knowing. Do not inflate. A 🔴 finding fails the run; 🟡 and 🟢 alone do not. If you met a trap that will catch
+the next change too, add **Lessons for project.md** to the report: one line each, for a person to copy.
+
+## The browser
+Drive the UI with the **browser automation tool** the project context names: it can click, fill in forms and wait for
+the page, and it lets you collect **console errors and failed network requests**. Report those with the case they
+happened in. If it cannot be run here, fall back to the Chrome whose path the prompt gives, and say so in the report.
+
+For every screen the change touches, look at the states that apply: with data, empty, loading, error, long text, many
+rows and a narrow window. Is it clear what to do, is the text readable, do errors say how to recover? A broken layout,
+an unreachable action or a missing state is a finding.
 
 ## Report
 Write your report to `<Output dir>/review.md`; the runner posts it as a review on the pull request. Without that file

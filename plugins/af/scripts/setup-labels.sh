@@ -14,8 +14,9 @@ label() { # name color description
 label requirement  0e8a16 "Drafted by the BA agent, waiting for your approval"
 label ready        1d76db "Approved: the dev agent may start"
 label in-progress  fbca04 "Dev agent is working on it (set by run.sh)"
+label code-review  5319e7 "PR open, reviewer agent will read the code before QA (set by run.sh)"
 label in-review    5319e7 "PR open, QA agent will review (set by run.sh)"
-label needs-fix    d93f0b "QA failed: dev agent will address the findings"
+label needs-fix    d93f0b "Review or QA failed: dev agent will address the findings"
 label qa-passed    0e8a16 "QA passed: waiting for your review and merge"
 label needs-human  b60205 "Agents are stuck or out of attempts: look at the issue comments"
 

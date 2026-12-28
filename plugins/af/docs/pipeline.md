@@ -1,4 +1,4 @@
-# Agent pipeline (BA → Dev → QA on GitHub issues)
+# Agent pipeline (BA → Dev → Review → QA on GitHub issues)
 
 One agent CLI (Claude Code, or GitHub Copilot CLI with `AGENT_CLI=copilot`) plays three roles. The runner (`scripts/agents/run.sh`) is the only thing that talks to GitHub;
 the agents only read prepared files, change code and write reports. You stay in control of two gates: **approving requirements** and
@@ -20,8 +20,9 @@ when QA passes and CI is green; bigger ones (4 and up) always wait for you. See 
 | `requirement` | Draft agreed with the BA agent, waiting for your approval | BA agent |
 | `ready` | Approved, dev agent may start | you (or the BA agent when you explicitly approve an issue) |
 | `in-progress` | Dev agent running | `run.sh` |
+| `code-review` | PR open, the reviewer agent reads the code (`REVIEW_STEP=1`) | `run.sh` |
 | `in-review` | PR open, QA agent will review | `run.sh` |
-| `needs-fix` | QA failed, dev agent addresses the review | `run.sh` |
+| `needs-fix` | Code review or QA failed, dev agent addresses the review | `run.sh` |
 | `qa-passed` | QA verdict PASS: your turn to review and merge | `run.sh` |
 | `needs-human` | Blocked, ambiguous, or out of attempts. Agents ignore the issue until you act | `run.sh` |
 | `points-1` … `points-7` | Story point estimate (see below). Exactly one per issue | BA agent (or you) |
@@ -60,6 +61,22 @@ For points 1 to 3, `run.sh` squash-merges the PR itself only when **all** of the
   deploy config.
 After merging, the script closes the issue itself (`Closes #N` only works when the PR targets the repository's
 default branch). Switch the behaviour off with `AUTO_MERGE=0`; change the threshold with `AUTO_MERGE_MAX_POINTS`.
+
+## Code review before QA (`REVIEW_STEP=1`)
+```
+ready → in-progress → code-review → in-review → qa-passed
+                           │ FAIL
+                           └──▶ needs-fix
+```
+The dev agent's pull request gets the label `code-review`. The runner test-merges it with `BASE_BRANCH` in a throwaway
+worktree and starts the role `agents/reviewer.md`: acceptance criteria and root cause before the diff, the project's
+checks, every reader and writer of what changed, and a mutation test of the new tests. Only a `PASS` moves the issue to
+`in-review`, where QA picks it up. A `FAIL` goes back to the developer. A pull request that cannot be merged with the
+base branch goes to `needs-human`. Review runs are capped by `MAX_ATTEMPTS` like dev and QA runs. Nothing from the
+review worktree is pushed.
+
+`init` turns it on. A project set up earlier keeps the old flow until it adds `REVIEW_STEP=1` to `.agents/config` and
+runs `run.sh labels` again.
 
 ## Black-box QA (`QA_MODE=blackbox`)
 QA works like a tester outside the team: it gets the issue and the running app, never the source code. No extra agent
@@ -122,7 +139,7 @@ for `gtimeout` (per-run time limit).
 1. **Requirements (interactive).** `claude --agent af:ba`, describe what you want. The BA asks questions, drafts small issues
    as a user story with plain-language acceptance criteria (no code details), creates them as `requirement` after you confirm. Say "approved #12" and it
    moves that issue to `ready`. (Or just add the `ready` label yourself.)
-2. **Let it run.** `scripts/agents/run.sh` handles, in this order: `needs-fix` (dev), `in-review` (QA), `ready` (dev),
+2. **Let it run.** `scripts/agents/run.sh` handles, in this order: `needs-fix` (dev), `in-review` (QA), `code-review` (reviewer), `ready` (dev),
    one item at a time, until nothing is left, `MAX_ACTIONS` is reached, or the usage limit of the agent CLI is hit
    (exit code 75; run again after it resets).
 3. **Review.** Issues in `qa-passed` have a PR with a QA review comment (criterion → evidence table) and the QA

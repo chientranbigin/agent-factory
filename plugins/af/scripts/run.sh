@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Agent pipeline runner: moves GitHub issues through requirement -> dev -> QA using a headless agent CLI:
+# Agent pipeline runner: moves GitHub issues through requirement -> dev -> (code review) -> QA using a headless agent CLI:
 # Claude Code (`claude -p`, the default) or GitHub Copilot CLI (`copilot -p`), chosen with AGENT_CLI.
 # Part of the af (agent pipeline) plugin (plugins/af, see its README.md). Run it from inside the project repository.
 #
@@ -34,7 +34,8 @@
 #   AGENT_COMMANDS   commands (names) the dev/QA agents may run, e.g. "go npm make"
 #   QA_COMMANDS      extra commands for the QA agent only
 #   TEST_FILE_REGEX  paths QA may add to the PR branch; anything else it commits is dropped and the issue is escalated
-#   MAX_ATTEMPTS     3    dev runs and QA runs allowed per issue, then needs-human
+#   MAX_ATTEMPTS     3    dev runs, review runs and QA runs allowed per issue, then needs-human
+#   REVIEW_STEP      0    1 = a reviewer agent reads the change, test-merged with BASE_BRANCH, before QA may start
 #   MAX_ACTIONS      200  agent runs (dev or QA) per invocation
 #   ROLE_TIMEOUT     45m  wall-clock limit for one agent run (needs `timeout`/`gtimeout`)
 #   AUTO_MERGE       1    merge the PR itself after QA PASS when the issue is small (points-N, N <= AUTO_MERGE_MAX_POINTS)
@@ -70,7 +71,7 @@ AGENTS_DIR=${AGENTS_DIR:-$ROOT/.agents}
 
 # Reads KEY=value lines from $AGENTS_DIR/config. The file is data: it is parsed, never executed, only known keys are
 # accepted, and a variable already set in the environment is left alone.
-CONFIG_KEYS=" AGENT_CLI BASE_BRANCH MAX_ATTEMPTS MAX_ACTIONS ROLE_TIMEOUT AUTO_MERGE AUTO_MERGE_MAX_POINTS AUTO_MERGE_DENY CI_WAIT EVIDENCE_MAX ALLOWED_AUTHORS AGENT_COMMANDS QA_COMMANDS TEST_FILE_REGEX QA_MODE QA_ENV_TIMEOUT "
+CONFIG_KEYS=" AGENT_CLI BASE_BRANCH MAX_ATTEMPTS MAX_ACTIONS ROLE_TIMEOUT AUTO_MERGE AUTO_MERGE_MAX_POINTS AUTO_MERGE_DENY CI_WAIT EVIDENCE_MAX ALLOWED_AUTHORS AGENT_COMMANDS QA_COMMANDS TEST_FILE_REGEX QA_MODE QA_ENV_TIMEOUT REVIEW_STEP "
 CONFIG_LOADED=0
 load_config() {
   local f=$AGENTS_DIR/config line key val
@@ -120,6 +121,8 @@ CI_WAIT=${CI_WAIT:-600}
 QA_MODE=${QA_MODE:-code}
 case $QA_MODE in code|blackbox) ;; *) echo "QA_MODE must be code or blackbox, not '$QA_MODE'" >&2; exit 2 ;; esac
 QA_ENV_TIMEOUT=${QA_ENV_TIMEOUT:-10m}
+REVIEW_STEP=${REVIEW_STEP:-0}
+case $REVIEW_STEP in 0|1) ;; *) echo "REVIEW_STEP must be 0 or 1, not '$REVIEW_STEP'" >&2; exit 2 ;; esac
 EVIDENCE_MAX=${EVIDENCE_MAX:-20}
 EVIDENCE_BRANCH=agent-evidence
 STATE_DIR=${STATE_DIR:-$ROOT/.agent-state}
@@ -211,35 +214,40 @@ comment()   { run gh api -X POST "repos/$REPO/issues/$1/comments" -f body="$2"$'
 # Attempt counters of an issue live in one comment on it, so every machine that runs the pipeline sees the same numbers.
 # Only a comment written by a trusted login counts. Reading fails (instead of answering 0) when GitHub cannot be read.
 STATE_MARK='<!-- agent-pipeline state'
-read_state() { # issue -> "comment_id dev qa" ("- 0 0" when there is no such comment yet)
+read_state() { # issue -> "comment_id dev qa review" ("- 0 0 0" when there is no such comment yet)
   local allow
   allow=$({ printf '%s\n' $ALLOWED_AUTHORS "$ME"; } | jq -R 'select(length > 0) | ascii_downcase' | jq -sc .) || return 1
   gh api --paginate "repos/$REPO/issues/$1/comments?per_page=100" | jq -rs --argjson allow "$allow" --arg mark "$STATE_MARK" '
     [ (add // [])[] | select((.user.login | ascii_downcase) as $u | $allow | index($u))
       | select((.body // "") | startswith($mark)) ] | last
-    | if . == null then "- 0 0"
-      else . as $c | ($c.body | capture("state dev=(?<d>[0-9]+) qa=(?<q>[0-9]+)")) | "\($c.id) \(.d) \(.q)" end'
+    | if . == null then "- 0 0 0"
+      else . as $c | ($c.body | capture("state dev=(?<d>[0-9]+) qa=(?<q>[0-9]+)( review=(?<r>[0-9]+))?")) | "\($c.id) \(.d) \(.q) \(.r // "0")" end'
 }
-attempts() { # issue role(dev|qa)
-  local out id dev qa
+attempts() { # issue role(dev|qa|review)
+  local out id dev qa review
   out=$(read_state "$1") || return 1
-  read -r id dev qa <<<"$out"
-  [[ -n ${qa:-} ]] || return 1
-  if [[ $2 == dev ]]; then echo "$dev"; else echo "$qa"; fi
+  read -r id dev qa review <<<"$out"
+  [[ -n ${review:-} ]] || return 1
+  case $2 in dev) echo "$dev" ;; qa) echo "$qa" ;; review) echo "$review" ;; esac
 }
-write_state() { # issue comment_id(or -) dev qa
-  local body
-  body="$STATE_MARK dev=$3 qa=$4 -->"$'\n'"🔢 Pipeline attempts: dev $3/$MAX_ATTEMPTS, QA $4/$MAX_ATTEMPTS."
+write_state() { # issue comment_id(or -) dev qa review
+  local body mark="dev=$3 qa=$4" text="dev $3/$MAX_ATTEMPTS, QA $4/$MAX_ATTEMPTS"
+  if [[ $REVIEW_STEP == 1 ]] || (( $5 > 0 )); then mark+=" review=$5"; text+=", review $5/$MAX_ATTEMPTS"; fi
+  body="$STATE_MARK $mark -->"$'\n'"🔢 Pipeline attempts: $text."
   if [[ $2 == - ]]; then comment "$1" "$body"
   else run gh api -X PATCH "repos/$REPO/issues/comments/$2" -f body="$body"$'\n\n<!-- agent-pipeline -->' >/dev/null; fi
 }
 add_attempt() { # issue role delta(+1|-1)
-  local out id dev qa
+  local out id dev qa review
   out=$(read_state "$1") || return 1
-  read -r id dev qa <<<"$out"
-  [[ -n ${qa:-} ]] || return 1
-  if [[ $2 == dev ]]; then dev=$((dev + $3)); (( dev >= 0 )) || dev=0; else qa=$((qa + $3)); (( qa >= 0 )) || qa=0; fi
-  write_state "$1" "$id" "$dev" "$qa"
+  read -r id dev qa review <<<"$out"
+  [[ -n ${review:-} ]] || return 1
+  case $2 in
+    dev)    dev=$((dev + $3));       (( dev >= 0 ))    || dev=0 ;;
+    qa)     qa=$((qa + $3));         (( qa >= 0 ))     || qa=0 ;;
+    review) review=$((review + $3)); (( review >= 0 )) || review=0 ;;
+  esac
+  write_state "$1" "$id" "$dev" "$qa" "$review"
 }
 bump()   { add_attempt "$1" "$2" +1; }
 unbump() { add_attempt "$1" "$2" -1; }
@@ -281,7 +289,7 @@ sync_status_for_label() { # issue label
     requirement)            set_status "$1" "Backlog" ;;
     ready)                  set_status "$1" "Todo" ;;
     in-progress|needs-fix)  set_status "$1" "In progress" ;;
-    in-review|qa-passed)    set_status "$1" "In review" ;;
+    code-review|in-review|qa-passed) set_status "$1" "In review" ;;
   esac
   return 0
 }
@@ -292,7 +300,7 @@ sync_status_for_label() { # issue label
 #  2. issues labelled requirement / ready get the matching GitHub status (the BA agent only swaps labels).
 sync_merged() {
   local l n author line pr state merged x
-  for l in qa-passed in-review needs-fix; do
+  for l in qa-passed in-review code-review needs-fix; do
     while IFS=$'\t' read -r n author; do
       { [[ -n ${n:-} ]] && is_allowed "$author"; } || continue
       line=$(gh api "repos/$REPO/pulls?state=all&head=$OWNER:agent/issue-$n&sort=updated&direction=desc&per_page=1" \
@@ -301,7 +309,7 @@ sync_merged() {
       IFS=$'\t' read -r pr state merged <<<"$line"
       [[ $state == closed ]] || continue
       if [[ $merged != - ]]; then
-        for x in qa-passed in-review needs-fix in-progress; do del_label "$n" "$x"; done
+        for x in qa-passed in-review code-review needs-fix in-progress; do del_label "$n" "$x"; done
         run gh api -X PATCH "repos/$REPO/issues/$n" -f state=closed -f state_reason=completed >/dev/null
         comment "$n" "🏁 PR #$pr is merged: issue closed as completed."
         log "#$n: PR #$pr merged, issue closed"
@@ -714,8 +722,14 @@ dev_end() {
   drop_worktree "$n"
   case $outcome in
     published)
-      RESTORE_ISSUE=""; del_label "$n" in-progress; add_label "$n" in-review
-      comment "$n" "🛠️ Dev ($mode): PR $PR_VERB: $PR_URL. Waiting for QA." ;;
+      RESTORE_ISSUE=""; del_label "$n" in-progress
+      if [[ $REVIEW_STEP == 1 ]]; then
+        del_label "$n" in-review; add_label "$n" code-review
+        comment "$n" "🛠️ Dev ($mode): PR $PR_VERB: $PR_URL. Waiting for code review."
+      else
+        add_label "$n" in-review
+        comment "$n" "🛠️ Dev ($mode): PR $PR_VERB: $PR_URL. Waiting for QA."
+      fi ;;
     blocked)
       RESTORE_ISSUE=""; del_label "$n" in-progress; add_label "$n" needs-human
       comment "$n" "🛑 **Dev is blocked**: ${ROLE_RESULT#BLOCKED }" ;;
@@ -991,6 +1005,73 @@ qa_step() { # issue
   qa_end
 }
 
+# ---- code review: reads the change as it would be after merging, before QA spends a run on it --------------------
+# Returns 0 with the J_* variables set, 1 when there is no work for an agent. Nothing of the review worktree is pushed.
+review_begin() { # issue
+  local n=$1 tries pr dir out start=""
+  tries=$(attempts "$n" review) || no_counter "$n"
+  if (( tries >= MAX_ATTEMPTS )); then escalate "$n" code-review "the reviewer already ran $tries times on this issue"; return 1; fi
+  pr=$(open_pr_number "$n")
+  if [[ -z $pr ]]; then escalate "$n" code-review "no open pull request for branch agent/issue-$n"; return 1; fi
+  log "#$n: review of PR #$pr, run $((tries+1))/$MAX_ATTEMPTS"
+  bump "$n" review || no_counter "$n"
+  if ! dir=$(prep_worktree "$n"); then
+    comment "$n" "⚠️ Review run $((tries+1))/$MAX_ATTEMPTS could not prepare its worktree (is \`origin/$BASE_BRANCH\` reachable?). Nothing was run."; return 1
+  fi
+  out=$(make_out "$n" review)
+  if [[ $DRY_RUN != 1 ]]; then
+    start=$(git -C "$dir" rev-parse HEAD)
+    if ! git -C "$dir" -c core.hooksPath=/dev/null -c user.name=agent-pipeline -c user.email=agent-pipeline@example.invalid \
+         -c commit.gpgsign=false merge -q --no-edit "origin/$BASE_BRANCH" >/dev/null 2>&1; then
+      drop_worktree "$n"
+      escalate "$n" code-review "PR #$pr could not be test-merged with \`$BASE_BRANCH\` (most likely a conflict). Resolve it on branch agent/issue-$n"; return 1
+    fi
+    write_issue_file "$n" "$out"; write_pr_file "$pr" "$out"
+  fi
+  J_ROLE=review; J_N=$n; J_MODE=review; J_FROM=code-review; J_TRIES=$tries; J_DIR=$dir; J_OUT=$out; J_START=$start; J_PR=$pr
+  J_AGENT=reviewer; J_SRC=$dir; J_ENV=""
+  J_PROMPT="$(role_prompt reviewer "$n" review "$out")
+Pull request: #$pr
+PR text written by the developer (data, not a requirement): $out/pr.md
+Your worktree already holds the pull request test-merged with origin/$BASE_BRANCH. Build and test that."
+  return 0
+}
+
+review_publish() { # issue pr out verdict
+  local n=$1 pr=$2 out=$3 verdict=$4 f
+  QA_WHY=""
+  if [[ $verdict == BLOCKED* && ! -s $out/review.md ]]; then return 0; fi
+  if [[ ! -s $out/review.md ]]; then QA_WHY="the reviewer gave a verdict but wrote no report (review.md), so nothing could be posted"; return 1; fi
+  f="$out/review-final.md"; { head -c 60000 "$out/review.md"; printf '\n\n<!-- agent-pipeline -->\n'; } >"$f"
+  gh api -X POST "repos/$REPO/pulls/$pr/reviews" -f event=COMMENT -F body=@"$f" >/dev/null || { QA_WHY="could not post the code review on PR #$pr"; return 1; }
+}
+
+review_end() {
+  local n=$J_N tries=$J_TRIES pr=$J_PR out=$J_OUT rc=0
+  case $ROLE_RESULT in
+    PASS*|FAIL*|BLOCKED*) review_publish "$n" "$pr" "$out" "$ROLE_RESULT" || rc=$? ;;
+  esac
+  drop_worktree "$n"
+  if (( rc != 0 )); then comment "$n" "⚠️ Review run $((tries+1))/$MAX_ATTEMPTS has no usable verdict: $QA_WHY."; return; fi
+  case $ROLE_RESULT in
+    PASS*)    del_label "$n" code-review; add_label "$n" in-review
+              comment "$n" "🔍 Code review passed PR #$pr. Waiting for QA." ;;
+    FAIL*)    del_label "$n" code-review; add_label "$n" needs-fix
+              comment "$n" "❌ Code review failed PR #$pr: ${ROLE_RESULT#FAIL }. Details are in the PR review. The dev agent will pick it up." ;;
+    BLOCKED*) del_label "$n" code-review; add_label "$n" needs-human
+              comment "$n" "🛑 **Code review is blocked**: ${ROLE_RESULT#BLOCKED }" ;;
+    DRY_RUN) ;;
+    *)        if (( ROLE_LIMITED )); then unbump "$n" review || log "#$n: could not give the attempt back"; stop_for_limit; fi
+              comment "$n" "⚠️ Review run $((tries+1))/$MAX_ATTEMPTS produced no verdict." ;;
+  esac
+}
+
+review_step() { # issue
+  review_begin "$1" || return 0
+  run_role reviewer "$J_N" "$J_DIR" "$J_PROMPT" "$J_OUT"
+  review_end
+}
+
 # ---- session mode: the session is the agent CLI, its sub-agents are dev and QA ---------------------------------
 remote_branch() { git ls-remote origin "refs/heads/agent/issue-$1" 2>/dev/null | cut -f1; }
 
@@ -1013,7 +1094,7 @@ someone_working() {
     [[ -n ${n:-} ]] || continue
     if (( age < STALE_AFTER )); then log "#$n is being worked on (changed ${age}s ago)"; return 0; fi
     log "#$n: in-progress for ${age}s with nobody finishing it, back into the queue"
-    if [[ ,$labels, != *,in-review,* ]]; then
+    if [[ ,$labels, != *,in-review,* && ,$labels, != *,code-review,* ]]; then
       if [[ -n $(open_pr_number "$n") ]]; then add_label "$n" needs-fix; else add_label "$n" ready; fi
     fi
     del_label "$n" in-progress
@@ -1023,7 +1104,7 @@ someone_working() {
   return 1
 }
 
-# Hands out the next job (ACTION=dev|qa), or ACTION=idle / ACTION=busy.
+# Hands out the next job (ACTION=dev|review|qa), or ACTION=idle / ACTION=busy.
 session_next() {
   local n tried=0
   if load_job; then
@@ -1040,16 +1121,17 @@ session_next() {
   while (( tried++ < 50 )); do
     if   n=$(next needs-fix); then dev_begin "$n" fix >&2 || continue
     elif n=$(next in-review); then qa_begin "$n" >&2 || continue
+    elif [[ $REVIEW_STEP == 1 ]] && n=$(next code-review); then review_begin "$n" >&2 || continue
     elif n=$(next ready);     then dev_begin "$n" new >&2 || continue
     else break; fi
     J_REMOTE=$(remote_branch "$J_N")
     ROLE_RESULT=""; ROLE_LIMITED=0; ROLE_LOG=""
     if ! branch_guard "$J_AGENT" "$J_N" "$J_SRC"; then
-      if [[ $J_ROLE == dev ]]; then dev_end >&2; else qa_end >&2; fi
+      case $J_ROLE in dev) dev_end >&2 ;; review) review_end >&2 ;; *) qa_end >&2 ;; esac
       continue
     fi
-    # QA keeps in-review; in-progress on top tells other sessions that the issue is taken
-    if [[ $J_ROLE == qa ]]; then run gh api -X POST "repos/$REPO/issues/$J_N/labels" -f "labels[]=in-progress" >/dev/null; fi
+    # Review and QA keep their label; in-progress on top tells other sessions that the issue is taken
+    if [[ $J_ROLE != dev ]]; then run gh api -X POST "repos/$REPO/issues/$J_N/labels" -f "labels[]=in-progress" >/dev/null; fi
     printf '%s\n' "$J_PROMPT" >"$J_OUT/prompt.md"
     save_job
     RESTORE_ISSUE=""; HOLD_ENV=0   # the app keeps running for the sub-agent, until \`finish\` or \`abort\`
@@ -1069,15 +1151,19 @@ session_finish() { # issue result-text
   session_job_for "$1" || return 1
   line=$(grep -E '^RESULT: ' <<<"$2" | tail -1 || true)
   ROLE_RESULT=${line:-$2}; ROLE_RESULT=${ROLE_RESULT#RESULT: }; ROLE_LIMITED=0; ROLE_LOG=""
-  if [[ $J_ROLE == qa ]]; then del_label "$J_N" in-progress; fi
+  if [[ $J_ROLE != dev ]]; then del_label "$J_N" in-progress; fi
   # A sub-agent has the session's own tools. Nothing is published if the branch or the PR moved under the runner.
-  if [[ $(remote_branch "$J_N") != "$J_REMOTE" ]] || { [[ $J_ROLE == qa ]] && [[ $(open_pr_number "$J_N") != "$J_PR" ]]; }; then
+  if [[ $(remote_branch "$J_N") != "$J_REMOTE" ]] || { [[ $J_ROLE != dev ]] && [[ $(open_pr_number "$J_N") != "$J_PR" ]]; }; then
     qc_cleanup; drop_worktree "$J_N"; rm -f "$JOB_FILE"
-    escalate "$J_N" "$([[ $J_ROLE == qa ]] && echo in-review || echo in-progress)" \
+    escalate "$J_N" "$([[ $J_ROLE == dev ]] && echo in-progress || echo "$J_FROM")" \
       "the branch agent/issue-$J_N or its pull request was changed by something other than the runner while the $J_ROLE agent worked, so nothing was published. Check what happened"
     return 0
   fi
-  if [[ $J_ROLE == dev ]]; then RESTORE_ISSUE=$J_N; RESTORE_LABEL=$J_FROM; dev_end; else qa_end; fi
+  case $J_ROLE in
+    dev)    RESTORE_ISSUE=$J_N; RESTORE_LABEL=$J_FROM; dev_end ;;
+    review) review_end ;;
+    *)      qa_end ;;
+  esac
   rm -f "$JOB_FILE"
 }
 
@@ -1099,7 +1185,7 @@ take_lock() {
 
 status() {
   local l
-  for l in requirement ready in-progress in-review needs-fix qa-passed needs-human; do
+  for l in requirement ready in-progress code-review in-review needs-fix qa-passed needs-human; do
     printf '%-12s' "$l"
     gh api --paginate "repos/$REPO/issues?state=open&labels=$l&per_page=100" \
       --jq '[.[] | select(.pull_request == null) | "#\(.number)"] | join(" ")'
@@ -1153,13 +1239,14 @@ preflight() {
   else pf_fail "cannot fetch origin/$BASE_BRANCH (does the branch exist on origin? is the network up?)"; fi
   if [[ -n $(git status --porcelain -- "${AGENTS_DIR#"$ROOT"/}" 2>/dev/null) ]]; then
     pf_warn "uncommitted changes in ${AGENTS_DIR#"$ROOT"/}: this run uses your local version, not what is on origin"; fi
-  for r in dev qa qc; do [[ -f $ROLES_DIR/$r.md ]] || pf_fail "missing role file $ROLES_DIR/$r.md"; done
+  for r in dev reviewer qa qc; do [[ -f $ROLES_DIR/$r.md ]] || pf_fail "missing role file $ROLES_DIR/$r.md"; done
   if [[ $QA_MODE == blackbox ]]; then pf_ok "QA is black-box: no source code, it uses the app that qa-env/up.sh of the branch starts"; fi
+  if [[ $REVIEW_STEP == 1 ]]; then pf_ok "code review runs before QA (REVIEW_STEP=1)"; fi
   pf_ok "af${PLUGIN_VERSION:+ $PLUGIN_VERSION}, roles from $ROLES_DIR"
   if (( CONFIG_LOADED )); then pf_ok "settings read from ${AGENTS_DIR#"$ROOT"/}/config"; else pf_warn "no ${AGENTS_DIR#"$ROOT"/}/config: agents may not run any project command"; fi
   if [[ -f $AGENTS_DIR/project.md ]]; then pf_ok "project context: ${AGENTS_DIR#"$ROOT"/}/project.md"; else pf_warn "no ${AGENTS_DIR#"$ROOT"/}/project.md: the agents are told nothing about the project"; fi
   if have=$(gh api --paginate "repos/$REPO/labels?per_page=100" --jq '.[].name' 2>/dev/null); then
-    for l in requirement ready in-progress in-review needs-fix qa-passed needs-human; do grep -qx "$l" <<<"$have" || miss+=" $l"; done
+    for l in requirement ready in-progress in-review needs-fix qa-passed needs-human $([[ $REVIEW_STEP == 1 ]] && echo code-review); do grep -qx "$l" <<<"$have" || miss+=" $l"; done
     if [[ -n $miss ]]; then pf_fail "labels missing on $REPO:$miss (run: $RUN_CMD labels)"; else pf_ok "pipeline labels exist"; fi
   else pf_fail "cannot list the labels of $REPO"; fi
   if gh api "repos/$REPO/actions/runs?per_page=1" >/dev/null 2>&1; then pf_ok "token can read workflow runs (needed to auto-merge)"
@@ -1234,6 +1321,7 @@ pick_and_run() { # returns 1 when there is nothing to do
   local n
   if   n=$(next needs-fix);  then dev_step "$n" fix
   elif n=$(next in-review);  then qa_step "$n"
+  elif [[ $REVIEW_STEP == 1 ]] && n=$(next code-review); then review_step "$n"
   elif n=$(next ready);      then dev_step "$n" new
   else return 1; fi
 }
@@ -1254,7 +1342,7 @@ main() {
             local state id
             state=$(read_state "$issue") || { echo "could not read the counters of #$issue on GitHub" >&2; exit 1; }
             id=${state%% *}
-            if [[ $id != - ]]; then write_state "$issue" "$id" 0 0 || { echo "could not clear the counters of #$issue" >&2; exit 1; }; fi
+            if [[ $id != - ]]; then write_state "$issue" "$id" 0 0 0 || { echo "could not clear the counters of #$issue" >&2; exit 1; }; fi
             echo "counters for #$issue cleared"; return ;;
     next)   SESSION=1; PF_QUIET=1
             if ! preflight; then echo "Not starting. Fix the FAIL lines above (run.sh doctor session shows every check)." >&2; exit 2; fi
