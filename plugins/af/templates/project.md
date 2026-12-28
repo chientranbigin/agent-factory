@@ -2,6 +2,7 @@
   Facts about THIS project, given to the dev and QA agents by the runner (and read by the BA agent).
   Replace every TODO with something true, then delete this comment. Keep it short: the agents read it every run.
   Never put secrets here. It is read from the base branch, so changing it always goes through a pull request.
+  Black-box QA reads this file too: write nothing about how the code works. That goes into .agents/code-notes.md.
 -->
 This file is given to the dev and QA agents by the agent-pipeline runner. It describes this project; the agent role
 files hold only what is true for every project.

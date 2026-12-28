@@ -51,8 +51,9 @@ thrown away (a BLOCKED question needs no report).
 |---|---|---|
 
 then **Findings** (numbered, most severe first: severity, file, what is wrong, how you showed it, expected behaviour)
-and **Verdict**. If you met a trap that will catch the next change too, add **Lessons for project.md**: one line each,
-for a person to copy into `.agents/project.md`.
+and **Verdict**. If you met a trap that will catch the next change too, add **Lessons for code-notes.md**: one line each,
+for a person to copy into `.agents/code-notes.md`. Not into `project.md`: black-box QA reads that one and must learn
+nothing about the code.
 
 Never merge, close, approve or push. Never change labels.
 The **last line** of your final message must be exactly one of:

@@ -1575,6 +1575,18 @@ t_review_is_off_without_the_setting() {
   run_once; eq "straight to qa" "$(labels)" "in-review,points-5"
 }
 
+t_code_notes_never_reach_blackbox_qa() {
+  blackbox_env code-notes 5; EXTRA_ENV+=(REVIEW_STEP=1); queue dev ok; queue reviewer ok; queue qc pass
+  ( cd "$REPO_DIR" && mkdir qa-env && echo 'exit 0' >qa-env/up.sh && echo 'Use the app.' >qa-env/README.md \
+      && git add -A && git commit -qm qa-env && git push -q origin main )
+  echo 'NOTE-ABOUT-THE-CODE' >"$REPO_DIR/.agents/code-notes.md"
+  run_once; run_once; run_once
+  has "dev reads the notes" "$(cat "$FAKE/last-prompt.dev")" "NOTE-ABOUT-THE-CODE"
+  has "reviewer reads the notes" "$(cat "$FAKE/last-prompt.reviewer")" "NOTE-ABOUT-THE-CODE"
+  has "black-box QA ran" "$(cat "$FAKE/last-prompt.qc")" "Project context"
+  hasnt "black-box QA does not get them" "$(cat "$FAKE/last-prompt.qc")" "NOTE-ABOUT-THE-CODE"
+}
+
 for TEST_CLI in $CLIS; do
   export AGENT_CLI=$TEST_CLI   # wins over .agents/config, so every scenario runs on this CLI
   mkdir -p "$ROOT_TMP/$TEST_CLI"

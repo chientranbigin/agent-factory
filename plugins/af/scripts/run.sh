@@ -459,6 +459,13 @@ project_context() {
   else echo "(there is no ${AGENTS_DIR#"$ROOT"/}/project.md: nothing about this project is known beyond the repository itself)"; fi
 }
 
+# What the roles that read the source code learned about it. Kept apart from project.md, which black-box QA reads too.
+code_notes() {
+  [[ -f $AGENTS_DIR/code-notes.md ]] || return 0
+  printf '\n\n## Code notes (from %s/code-notes.md)\n' "${AGENTS_DIR#"$ROOT"/}"
+  cat "$AGENTS_DIR/code-notes.md"
+}
+
 no_github_note() {
   if (( ! SESSION )); then echo "You have no GitHub access and cannot push: commit locally, the runner pushes and posts for you."; return 0; fi
   echo "You are a sub-agent. Work only inside your working directory (start every shell command with cd into it). Do not use gh, do not push, fetch or pull, and do not change labels: commit locally, the runner pushes and posts for you."
@@ -478,7 +485,7 @@ $(no_github_note)
 Follow your agent instructions and finish with exactly one RESULT line.
 
 ## Project context (from ${AGENTS_DIR#"$ROOT"/}/project.md)
-$(project_context)
+$(project_context)$(code_notes)
 P
 }
 

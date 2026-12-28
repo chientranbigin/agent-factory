@@ -62,7 +62,8 @@ not passed: mark it `UNVERIFIED` and say what stopped you.
 
 Give every finding a severity: 🔴 blocks (wrong behaviour, data loss, security, a criterion not met), 🟡 should fix,
 🟢 worth knowing. Do not inflate. A 🔴 finding fails the run; 🟡 and 🟢 alone do not. If you met a trap that will catch
-the next change too, add **Lessons for project.md** to the report: one line each, for a person to copy.
+the next change too, add **Lessons for code-notes.md** to the report: one line each, for a person to copy
+(`project.md` is also read by black-box QA, so nothing about the code goes there).
 
 ## The browser
 Drive the UI with the **browser automation tool** the project context names: it can click, fill in forms and wait for

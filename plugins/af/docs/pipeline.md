@@ -114,6 +114,7 @@ How strong the separation is:
 |---|---|---|
 | `.agents/config` | Branch name, which commands agents may run (`AGENT_COMMANDS`, `QA_COMMANDS`), protected paths (`AUTO_MERGE_DENY`), which files QA may add (`TEST_FILE_REGEX`), limits, `QA_MODE`. Plain `KEY=value` lines: it is parsed, never executed, unknown keys are refused, and an environment variable of the same name wins | the runner |
 | `.agents/project.md` | What the project is, how to run the checks, the PR template, how to take screenshots | put into every agent prompt |
+| `.agents/code-notes.md` (optional) | Traps in the code that the reviewer or QA reported and you want remembered | put into the dev, reviewer and code QA prompts, never into black-box QA |
 | the plugin's `agents/{dev,qa,ba}.md` | The roles. Nothing in them names a language, a framework or a branch. They live in the plugin, outside the project repository | the runner copies the role into each worktree; the BA is `claude --agent af:ba` |
 
 The runner reads all of these from **its own checkout, never from a pull request branch**, so a PR cannot rewrite
