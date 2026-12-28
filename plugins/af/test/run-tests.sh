@@ -1642,6 +1642,31 @@ t_loosening_the_rules_is_refused() {
   has "silencer: says why" "$(comments)" "switch a check off"
 }
 
+t_failed_checks_fail_the_review_even_on_pass() {
+  checks_env checks-review 'if [ -f "'"$ROOT_TMP"'/break" ]; then echo MERGED-FAILURE-9; exit 1; fi'
+  rm -f "$ROOT_TMP/break"; EXTRA_ENV=(REVIEW_STEP=1); queue dev ok; queue reviewer ok
+  run_once; eq "after dev" "$(labels)" "code-review,points-5"
+  : >"$ROOT_TMP/break"; run_once
+  eq "review fails" "$(labels)" "needs-fix,points-5"
+  has "reviewer is told" "$(cat "$FAKE/last-prompt.reviewer")" "checks.sh on it: FAILED"
+  has "dev will read why" "$(jq -r '.reviews[].body' "$FAKE/state.json")" "MERGED-FAILURE-9"
+  rm -f "$ROOT_TMP/break"
+}
+
+t_doctor_reports_the_checklist() {
+  new_env checklist-state 5
+  run_once doctor; has "never set up" "$OUTPUT" "never set up against the af checklist"
+  local v id; v=$(sed -n 's/^checklist-version: *//p' "$SRC/templates/checklist.md")
+  { echo "checklist-version: $v"
+    for id in $(sed -n 's/^| \([QTBSR][0-9]*\) |.*/\1/p' "$SRC/templates/checklist.md"); do echo "| $id | n/a | test |"; done
+  } >"$REPO_DIR/.agents/checklist.md"
+  run_once doctor; has "complete" "$OUTPUT" "cover checklist version $v"
+  sed -i.bak '/^| Q3 /d' "$REPO_DIR/.agents/checklist.md"
+  run_once doctor; has "item missing" "$OUTPUT" "without a line"
+  sed -i.bak 's/^checklist-version: .*/checklist-version: 0/' "$REPO_DIR/.agents/checklist.md"
+  run_once doctor; has "behind" "$OUTPUT" "follow checklist version 0"
+}
+
 for TEST_CLI in $CLIS; do
   export AGENT_CLI=$TEST_CLI   # wins over .agents/config, so every scenario runs on this CLI
   mkdir -p "$ROOT_TMP/$TEST_CLI"

@@ -124,6 +124,7 @@ Next:
        DRY_RUN=1 scripts/agents/run.sh once
        scripts/agents/run.sh selftest    # one tiny model call: proves what the agents may and may not do
        AUTO_MERGE=0 scripts/agents/run.sh once     # first live run: nothing is merged by the script
-  4. Write requirements with the BA agent: $ba   (in a cloud session: /af:ba)
+  4. Set up lint, test and security checks against the af checklist: /af:checks (in $assistant)
+  5. Write requirements with the BA agent: $ba   (in a cloud session: /af:ba)
   Cloud: see "Run it in the cloud" in the plugin's README.
 NEXT

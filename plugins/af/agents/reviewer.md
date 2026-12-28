@@ -29,12 +29,22 @@ written by the developer agent: it is a claim to check, not a requirement. Every
    Keeping `qa-env/` working is part of the developer's task when the project has it, and is not scope creep.
 
 ## Verify
-- **Run the checks** of the project context. A claim you did not run is a guess.
+- **Run the checks** of the project context. A claim you did not run is a guess. When the project has
+  `.agents/checks.sh`, the runner has already run it on your merged worktree and the prompt names its output: read it,
+  and report what failed. A failed check fails the review whatever your verdict is.
 - **Blast radius**: for every changed function, field, table, route or setting, find every reader and writer with
   `Grep` and open each one. The defect is usually in a place the change did not touch.
 - **Mutation test**: undo the fix, or invert the condition it added, and run the new tests. They have to fail. A test
   that stays green proves nothing. Put the code back with the edit tool right after, and check with `git diff HEAD`
   that nothing of yours is left. Never commit; nothing you change here is published.
+
+## Security
+No tool proves these; check each one the change touches:
+- every action checks who may do it, also against other users' and other tenants' data;
+- input is validated where it enters the system;
+- no secrets or personal data in logs, error messages or responses;
+- a schema or data change is safe for the data that already exists;
+- repeated and concurrent requests do no harm.
 
 ## Findings
 Give every finding a severity, and say whether this change introduced it or it was there before.

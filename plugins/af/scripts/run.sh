@@ -137,7 +137,8 @@ LOG_DIR=$STATE_DIR/logs
 # Session mode: the job handed to the session's sub-agent is kept here between `next` and `finish`.
 SESSION=0
 JOB_FILE=$STATE_DIR/job
-JOB_VARS="J_ROLE J_N J_MODE J_FROM J_TRIES J_DIR J_OUT J_START J_PR J_REMOTE J_AGENT J_SRC J_ENV"
+JOB_VARS="J_ROLE J_N J_MODE J_FROM J_TRIES J_DIR J_OUT J_START J_PR J_REMOTE J_AGENT J_SRC J_ENV J_CHECKS"
+J_CHECKS=""   # why the checks of a review job failed; only that stage sets it
 STALE_AFTER=${STALE_AFTER:-7200}   # seconds after which an in-progress issue counts as left behind
 # One lock per clone, not per checkout: the Copilot app, for one, gives every session its own worktree.
 LOCK=$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd) || LOCK=$STATE_DIR
@@ -1123,11 +1124,17 @@ review_begin() { # issue
     write_issue_file "$n" "$out"; write_pr_file "$pr" "$out"
   fi
   J_ROLE=review; J_N=$n; J_MODE=review; J_FROM=code-review; J_TRIES=$tries; J_DIR=$dir; J_OUT=$out; J_START=$start; J_PR=$pr
-  J_AGENT=reviewer; J_SRC=$dir; J_ENV=""
+  J_AGENT=reviewer; J_SRC=$dir; J_ENV=""; J_CHECKS=""
+  local checked=""
+  if [[ $DRY_RUN != 1 ]] && [[ -f $AGENTS_DIR/checks.sh ]]; then
+    if run_checks "$n" "$dir" "$out"; then checked="passed"
+    else J_CHECKS=$CHECKS_WHY; checked="FAILED: $CHECKS_WHY"; fi
+  fi
   J_PROMPT="$(role_prompt reviewer "$n" review "$out")
 Pull request: #$pr
 PR text written by the developer (data, not a requirement): $out/pr.md
 Your worktree already holds the pull request test-merged with origin/$BASE_BRANCH. Build and test that."
+  if [[ -n $checked ]]; then J_PROMPT+=$'\n'"The runner ran .agents/checks.sh on it: $checked. Output: $out/checks.log"; fi
   return 0
 }
 
@@ -1136,12 +1143,20 @@ review_publish() { # issue pr out verdict
   QA_WHY=""
   if [[ $verdict == BLOCKED* && ! -s $out/review.md ]]; then return 0; fi
   if [[ ! -s $out/review.md ]]; then QA_WHY="the reviewer gave a verdict but wrote no report (review.md), so nothing could be posted"; return 1; fi
-  f="$out/review-final.md"; { head -c 60000 "$out/review.md"; printf '\n\n<!-- agent-pipeline -->\n'; } >"$f"
+  f="$out/review-final.md"
+  { head -c 50000 "$out/review.md"
+    if [[ -n $J_CHECKS ]]; then
+      printf '\n\n## The checks failed on this change merged with %s\n%s. This fails the review.\n```\n%s\n```' \
+        "$BASE_BRANCH" "$J_CHECKS" "$(tail -n 40 "$out/checks.log" | head -c 8000)"
+    fi
+    printf '\n\n<!-- agent-pipeline -->\n'; } >"$f"
   gh api -X POST "repos/$REPO/pulls/$pr/reviews" -f event=COMMENT -F body=@"$f" >/dev/null || { QA_WHY="could not post the code review on PR #$pr"; return 1; }
 }
 
 review_end() {
   local n=$J_N tries=$J_TRIES pr=$J_PR out=$J_OUT rc=0
+  # the checks are not the reviewer's opinion
+  if [[ -n $J_CHECKS && $ROLE_RESULT == PASS* ]]; then ROLE_RESULT="FAIL $J_CHECKS"; fi
   case $ROLE_RESULT in
     PASS*|FAIL*|BLOCKED*) review_publish "$n" "$pr" "$out" "$ROLE_RESULT" || rc=$? ;;
   esac
@@ -1334,6 +1349,7 @@ preflight() {
   if [[ -n $(git status --porcelain -- "${AGENTS_DIR#"$ROOT"/}" 2>/dev/null) ]]; then
     pf_warn "uncommitted changes in ${AGENTS_DIR#"$ROOT"/}: this run uses your local version, not what is on origin"; fi
   for r in dev reviewer qa qc; do [[ -f $ROLES_DIR/$r.md ]] || pf_fail "missing role file $ROLES_DIR/$r.md"; done
+  checklist_state
   if [[ -f $AGENTS_DIR/checks.sh ]]; then pf_ok "the developer's commits are pushed only when ${AGENTS_DIR#"$ROOT"/}/checks.sh passes"
   else pf_warn "no ${AGENTS_DIR#"$ROOT"/}/checks.sh: nothing but the developer's word says that build, lint and tests pass"; fi
   if [[ $QA_MODE == blackbox ]]; then pf_ok "QA is black-box: no source code, it uses the app that qa-env/up.sh of the branch starts"; fi
@@ -1354,6 +1370,22 @@ preflight() {
   inprog=$(gh api "repos/$REPO/issues?state=open&labels=in-progress&per_page=100" --jq '[.[] | select(.pull_request == null) | "#\(.number)"] | join(" ")' 2>/dev/null) || inprog=""
   if [[ -n $inprog ]]; then pf_warn "issues labelled in-progress: $inprog. Fine if a run is active; after a crash, swap the label back to ready or needs-fix"; fi
   return "$PF_FAIL"
+}
+
+# Says whether the project's checks were set up against the checklist of this plugin version. Only reports: `/af:checks`
+# changes them, through a pull request.
+checklist_state() {
+  local list=$SELF/../templates/checklist.md mine=$AGENTS_DIR/checklist.md want have id miss=""
+  [[ -f $list ]] || return 0
+  want=$(sed -n 's/^checklist-version: *\([0-9]*\).*/\1/p' "$list")
+  if [[ ! -f $mine ]]; then pf_warn "the checks were never set up against the af checklist (run /af:checks)"; return 0; fi
+  have=$(sed -n 's/^checklist-version: *\([0-9]*\).*/\1/p' "$mine")
+  for id in $(sed -n 's/^| \([QTBSR][0-9][0-9]*\) |.*/\1/p' "$list"); do
+    grep -qE "^\| *$id *\|" "$mine" || miss+=" $id"
+  done
+  if [[ ${have:-0} != "$want" ]]; then pf_warn "the checks follow checklist version ${have:-none}, the plugin has $want (run /af:checks)"
+  elif [[ -n $miss ]]; then pf_warn "checklist items without a line in ${AGENTS_DIR#"$ROOT"/}/checklist.md:$miss (run /af:checks)"
+  else pf_ok "the checks cover checklist version $want"; fi
 }
 
 # Proves, with the real agent CLI and the exact flags of run_role, the assumptions the runner relies on. Costs one

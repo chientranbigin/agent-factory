@@ -45,7 +45,13 @@ leading comment:
 - `.github/ISSUE_TEMPLATE/requirement.yml`: set the **Area** dropdown to this project's real areas.
 - `.github/PULL_REQUEST_TEMPLATE.md`: make the test plan match the Checks.
 
-## 4. Hand over
+## 4. Checks
+The pipeline pushes nothing that fails `.agents/checks.sh`, and the script `init` wrote only calls what the project
+already has. Run `bash .agents/checks.sh` once on the base branch: while it fails there, every developer run is
+refused, so fix the script first. Then offer to set up the full checklist now; if the user agrees, follow
+`${CLAUDE_PLUGIN_ROOT}/skills/checks/SKILL.md`. Otherwise tell them to run `/af:checks` later.
+
+## 5. Hand over
 Show the user a short summary: which files were created and which already existed, and the three or four decisions
 you made that they should look at (commands allowed, protected paths, areas). Then give them these next steps:
 

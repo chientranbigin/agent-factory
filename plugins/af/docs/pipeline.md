@@ -101,6 +101,17 @@ Know this before you rely on it:
 - Test files that the QA agent adds are not checked this way; CI is what covers them.
 - A project set up earlier has no `checks.sh`, so nothing changes until you add it (`doctor` warns).
 
+The reviewer stage (`REVIEW_STEP=1`) runs the same script on the change merged with the base branch. A failure there
+fails the review whatever the reviewer says. The developer cannot merge the base branch, so a failure that only shows
+after merging ends in `needs-human` once the attempts are used up.
+
+### The checklist, and projects that have af already
+`templates/checklist.md` says what every project has to check (code, tests, coverage, dependencies, secrets,
+security) without naming a tool. `/af:checks` has the AI set the project up against it, prove each check by breaking
+it on purpose, record the result in `.agents/checklist.md` and open a pull request. `init` offers it for a new
+project. For a project set up earlier, update the plugin, then `run.sh doctor` says whether the checks are missing or
+behind the checklist; `doctor` changes nothing, run `/af:checks` to upgrade.
+
 ## Black-box QA (`QA_MODE=blackbox`)
 QA works like a tester outside the team: it gets the issue and the running app, never the source code. No extra agent
 run: the QA job uses the role `agents/qc.md` instead of `agents/qa.md`.
