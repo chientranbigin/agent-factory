@@ -36,6 +36,9 @@
 #   TEST_FILE_REGEX  paths QA may add to the PR branch; anything else it commits is dropped and the issue is escalated
 #   MAX_ATTEMPTS     3    dev runs, review runs and QA runs allowed per issue, then needs-human
 #   REVIEW_STEP      0    1 = a reviewer agent reads the change, test-merged with BASE_BRANCH, before QA may start
+#   CHECK_RULES      regex of files that hold lint/test rules: a branch that changes one is not pushed (empty = off)
+#   CHECK_SILENCERS  regex of lines that switch a check off (eslint-disable, .skip): a branch that adds one is not pushed
+#   CHECKS_TIMEOUT   20m  wall-clock limit of .agents/checks.sh, which runs before every push of the developer's commits
 #   MAX_ACTIONS      200  agent runs (dev or QA) per invocation
 #   ROLE_TIMEOUT     45m  wall-clock limit for one agent run (needs `timeout`/`gtimeout`)
 #   AUTO_MERGE       1    merge the PR itself after QA PASS when the issue is small (points-N, N <= AUTO_MERGE_MAX_POINTS)
@@ -71,7 +74,7 @@ AGENTS_DIR=${AGENTS_DIR:-$ROOT/.agents}
 
 # Reads KEY=value lines from $AGENTS_DIR/config. The file is data: it is parsed, never executed, only known keys are
 # accepted, and a variable already set in the environment is left alone.
-CONFIG_KEYS=" AGENT_CLI BASE_BRANCH MAX_ATTEMPTS MAX_ACTIONS ROLE_TIMEOUT AUTO_MERGE AUTO_MERGE_MAX_POINTS AUTO_MERGE_DENY CI_WAIT EVIDENCE_MAX ALLOWED_AUTHORS AGENT_COMMANDS QA_COMMANDS TEST_FILE_REGEX QA_MODE QA_ENV_TIMEOUT REVIEW_STEP "
+CONFIG_KEYS=" AGENT_CLI BASE_BRANCH MAX_ATTEMPTS MAX_ACTIONS ROLE_TIMEOUT AUTO_MERGE AUTO_MERGE_MAX_POINTS AUTO_MERGE_DENY CI_WAIT EVIDENCE_MAX ALLOWED_AUTHORS AGENT_COMMANDS QA_COMMANDS TEST_FILE_REGEX QA_MODE QA_ENV_TIMEOUT REVIEW_STEP CHECK_RULES CHECK_SILENCERS CHECKS_TIMEOUT "
 CONFIG_LOADED=0
 load_config() {
   local f=$AGENTS_DIR/config line key val
@@ -123,6 +126,9 @@ case $QA_MODE in code|blackbox) ;; *) echo "QA_MODE must be code or blackbox, no
 QA_ENV_TIMEOUT=${QA_ENV_TIMEOUT:-10m}
 REVIEW_STEP=${REVIEW_STEP:-0}
 case $REVIEW_STEP in 0|1) ;; *) echo "REVIEW_STEP must be 0 or 1, not '$REVIEW_STEP'" >&2; exit 2 ;; esac
+CHECK_RULES=${CHECK_RULES-}
+CHECK_SILENCERS=${CHECK_SILENCERS-}
+CHECKS_TIMEOUT=${CHECKS_TIMEOUT:-20m}
 EVIDENCE_MAX=${EVIDENCE_MAX:-20}
 EVIDENCE_BRANCH=agent-evidence
 STATE_DIR=${STATE_DIR:-$ROOT/.agent-state}
@@ -534,6 +540,80 @@ push_branch() { # issue dir
   git -C "$2" -c core.hooksPath=/dev/null push -q origin "HEAD:refs/heads/agent/issue-$1" >&2
 }
 
+# ---- checks before a push: the runner runs them itself, the developer's word is not taken for it --------------------
+# A branch may not loosen the rules it is checked against. Returns 1 with CHECKS_WHY set.
+rules_kept() { # dir log
+  local range="origin/$BASE_BRANCH...HEAD" files diff hit added removed rc
+  if [[ -n $CHECK_RULES ]]; then
+    files=$(git -C "$1" diff --name-only --no-renames "$range") || { CHECKS_WHY="the changed files could not be listed"; return 1; }
+    rc=0; hit=$(grep -E -- "$CHECK_RULES" <<<"$files") || rc=$?
+    (( rc <= 1 )) || { CHECKS_WHY="CHECK_RULES is not a valid regex"; return 1; }
+    if [[ -n $hit ]]; then
+      printf 'These files hold the rules and must stay as they are on %s:\n%s\n' "$BASE_BRANCH" "$hit" >>"$2"
+      CHECKS_WHY="the branch changes files that hold the check rules"; return 1
+    fi
+  fi
+  [[ -n $CHECK_SILENCERS ]] || return 0
+  diff=$(git -C "$1" diff -U0 --no-renames "$range" -- . ':(exclude)*.md') || { CHECKS_WHY="the changes could not be read"; return 1; }
+  # counted on both sides, so that moving or editing a line that was there already is not an offence
+  rc=0; added=$(sed -n '/^+++ /d; s/^+//p' <<<"$diff" | grep -cE -- "$CHECK_SILENCERS") || rc=$?
+  (( rc <= 1 )) || { CHECKS_WHY="CHECK_SILENCERS is not a valid regex"; return 1; }
+  removed=$(sed -n '/^--- /d; s/^-//p' <<<"$diff" | grep -cE -- "$CHECK_SILENCERS") || true
+  if (( added > removed )); then
+    { echo "Lines that switch a check off were added. Fix the cause instead:"
+      sed -n '/^+++ /d; s/^+//p' <<<"$diff" | grep -E -- "$CHECK_SILENCERS" | head -10; } >>"$2"
+    CHECKS_WHY="the branch adds lines that switch a check off"; return 1
+  fi
+}
+
+# .agents/checks.sh of the runner's checkout, run on exactly the commits that would be pushed: a clean checkout, so that
+# a file the developer forgot to commit cannot make it pass. It runs code of the branch, hence no tokens.
+run_checks() { # issue dir out -> 0 ok; 1 with CHECKS_WHY set and the output in $3/checks.log
+  local n=$1 log_file=$3/checks.log script tree head tc="" rc=0
+  CHECKS_WHY=""
+  : >"$log_file"
+  rules_kept "$2" "$log_file" || return 1
+  [[ -f $AGENTS_DIR/checks.sh ]] || return 0
+  script=$(cd "$AGENTS_DIR" && pwd)/checks.sh
+  tree=${WORKTREES:?}/checks-${n:?}
+  head=$(git -C "$2" rev-parse HEAD)
+  git worktree remove --force "$tree" >/dev/null 2>&1 || true
+  git worktree prune
+  if ! git -c core.hooksPath=/dev/null worktree add -q -f --detach "$tree" "$head" >&2; then
+    CHECKS_WHY="no clean checkout could be made for the checks"; return 1; fi
+  [[ -z $TIMEOUT_CMD ]] || tc="${TIMEOUT_CMD%% *} $CHECKS_TIMEOUT"
+  log "#$n: running .agents/checks.sh before the push"
+  # shellcheck disable=SC2086  # the timeout command is intentionally word-split
+  (cd "$tree" && env -u GH_TOKEN -u GITHUB_TOKEN -u COPILOT_GITHUB_TOKEN -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN \
+    CI=true $tc bash "$script" </dev/null) >>"$log_file" 2>&1 || rc=$?
+  git worktree remove --force "$tree" >/dev/null 2>&1 || true
+  (( rc == 0 )) || { CHECKS_WHY="the checks failed (exit code $rc)"; return 1; }
+}
+
+# Commits that did not pass stay in this clone, so that the next developer run fixes them instead of starting again.
+unpushed_ref() { echo "refs/agent-pipeline/unpushed/issue-$1"; }
+keep_unpushed() { # issue dir out
+  git -C "$2" update-ref "$(unpushed_ref "$1")" HEAD || log "#$1: could not keep the unpushed commits"
+  mkdir -p "$STATE_DIR/checks" && cp "$3/checks.log" "$STATE_DIR/checks/issue-$1.log" || log "#$1: could not keep the check log"
+}
+forget_unpushed() { git update-ref -d "$(unpushed_ref "$1")" 2>/dev/null || true; rm -f "$STATE_DIR/checks/issue-$1.log"; }
+resume_unpushed() { # issue dir out
+  local ref; ref=$(unpushed_ref "$1")
+  git rev-parse -q --verify "$ref" >/dev/null || return 0
+  # somebody else pushed to the branch since: what is on origin wins
+  if git ls-remote --exit-code --heads origin "agent/issue-$1" >/dev/null 2>&1 \
+     && ! git merge-base --is-ancestor "origin/agent/issue-$1" "$ref"; then forget_unpushed "$1"; return 0; fi
+  git -C "$2" reset -q --hard "$ref" || { log "#$1: could not restore the unpushed commits"; return 0; }
+  cp "$STATE_DIR/checks/issue-$1.log" "$3/checks.log" 2>/dev/null || true
+}
+
+checks_note() { # out
+  [[ -f $AGENTS_DIR/checks.sh ]] || return 0
+  printf '\n\n## Checks before the push\nThe runner runs this script on your committed work, in a clean checkout, and pushes nothing unless it passes. Run the same checks yourself before you finish with DONE. Do not change the rules or switch a check off.\n```bash\n%s\n```' "$(cat "$AGENTS_DIR/checks.sh")"
+  if [[ -s $1/checks.log ]]; then
+    printf '\nYour earlier commits are on this branch but were NOT pushed. Read %s/checks.log and fix that first.' "$1"; fi
+}
+
 # After the dev agent said DONE: push its commits and open (or update) the pull request.
 # On success sets PR_URL and PR_VERB; otherwise sets FAIL_WHY and returns 1.
 # Can anything be pushed to agent/* from here? Asked only after a push failed: a cloud platform that does not allow
@@ -554,8 +634,13 @@ dev_publish() { # issue mode dir start_sha out
   if [[ $head == "$start" && ! ( $mode == fix && -s $out/pr-comment.md ) ]]; then
     FAIL_WHY="the dev agent reported DONE but made no new commits"; return 1; fi
   if [[ $head != "$start" ]]; then
+    if ! run_checks "$n" "$dir" "$out"; then
+      keep_unpushed "$n" "$dir" "$out"
+      FAIL_WHY="$CHECKS_WHY, so nothing was pushed (output on the machine running the pipeline: \`.agent-state/checks/issue-$n.log\`)"; return 1
+    fi
     if ! push_branch "$n" "$dir"; then
       FAIL_WHY="git push of $br failed"; can_push_agent_branches || PUSH_REFUSED=1; return 1; fi
+    forget_unpushed "$n"
   fi
   if [[ -n $pr ]]; then PR_VERB="updated"; PR_URL="https://github.com/$REPO/pull/$pr"
   else
@@ -706,11 +791,13 @@ dev_begin() { # issue mode(new|fix)
     write_issue_file "$n" "$out"
     if [[ $mode == fix ]]; then pr=$(open_pr_number "$n"); if [[ -n $pr ]]; then write_feedback_file "$pr" "$out"; fi; fi
     start=$(git -C "$dir" rev-parse HEAD)
+    resume_unpushed "$n" "$dir" "$out"   # after start: restored commits count as new, so they are checked again
   fi
   J_ROLE=dev; J_N=$n; J_MODE=$mode; J_FROM=$from; J_TRIES=$tries; J_DIR=$dir; J_OUT=$out; J_START=$start; J_PR=""
   J_AGENT=dev; J_SRC=$dir; J_ENV=""
   J_PROMPT="$(role_prompt dev "$n" "$mode" "$out")$([[ $mode == fix ]] && printf '\nReview feedback to address (QA and trusted reviewers, newest first): %s/feedback.md' "$out")"
   if [[ $QA_MODE == blackbox ]]; then J_PROMPT+=$'\n\n'"$(qa_env_note)"; fi
+  J_PROMPT+=$(checks_note "$out")
   return 0
 }
 
@@ -1247,6 +1334,8 @@ preflight() {
   if [[ -n $(git status --porcelain -- "${AGENTS_DIR#"$ROOT"/}" 2>/dev/null) ]]; then
     pf_warn "uncommitted changes in ${AGENTS_DIR#"$ROOT"/}: this run uses your local version, not what is on origin"; fi
   for r in dev reviewer qa qc; do [[ -f $ROLES_DIR/$r.md ]] || pf_fail "missing role file $ROLES_DIR/$r.md"; done
+  if [[ -f $AGENTS_DIR/checks.sh ]]; then pf_ok "the developer's commits are pushed only when ${AGENTS_DIR#"$ROOT"/}/checks.sh passes"
+  else pf_warn "no ${AGENTS_DIR#"$ROOT"/}/checks.sh: nothing but the developer's word says that build, lint and tests pass"; fi
   if [[ $QA_MODE == blackbox ]]; then pf_ok "QA is black-box: no source code, it uses the app that qa-env/up.sh of the branch starts"; fi
   if [[ $REVIEW_STEP == 1 ]]; then pf_ok "code review runs before QA (REVIEW_STEP=1)"; fi
   pf_ok "af${PLUGIN_VERSION:+ $PLUGIN_VERSION}, roles from $ROLES_DIR"
@@ -1350,6 +1439,7 @@ main() {
             state=$(read_state "$issue") || { echo "could not read the counters of #$issue on GitHub" >&2; exit 1; }
             id=${state%% *}
             if [[ $id != - ]]; then write_state "$issue" "$id" 0 0 0 || { echo "could not clear the counters of #$issue" >&2; exit 1; }; fi
+            forget_unpushed "$issue"
             echo "counters for #$issue cleared"; return ;;
     next)   SESSION=1; PF_QUIET=1
             if ! preflight; then echo "Not starting. Fix the FAIL lines above (run.sh doctor session shows every check)." >&2; exit 2; fi

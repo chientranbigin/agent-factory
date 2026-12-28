@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# The runner runs this on the developer's commits, in a clean checkout, before anything is pushed. Exit 0 = push.
+# It is read from the base branch, so a pull request cannot change which commands run. Add your linter here.
+set -euo pipefail
+unformatted=$(gofmt -l .)
+if [[ -n $unformatted ]]; then printf 'not gofmt-formatted:\n%s\n' "$unformatted"; exit 1; fi
+go build ./...
+go vet ./...
+go test ./...

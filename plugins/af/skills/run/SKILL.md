@@ -42,6 +42,8 @@ itself.
       RESULT
       ```
 
+      After a dev job `finish` also runs the project's `.agents/checks.sh`, which can take many minutes: give the
+      command a long time limit or run it in the background, and do not interrupt it.
       If `finish` fails, stop the loop and report what it said (for example that this session may not push `agent/*`
       branches). If the sub-agent ended without such a line, hand over its last words as they are. Only if no sub-agent could be started at
       all, run `<runner> abort ISSUE` instead and stop: that does not count as an attempt.
