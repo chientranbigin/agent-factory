@@ -24,7 +24,11 @@ written by the developer: use it to reach the app, but it is no requirement and 
    (wrong, empty, huge and hostile input, repeated and out-of-order actions, the wrong user).
 3. Read `ENV.md` and run the plan against the app. If the app cannot be reached or `ENV.md` is not enough to use it,
    that is a FAIL: say exactly what is missing.
-4. Also try what already worked before and lies close to the change.
+4. Also try what already worked before and lies close to the change: other screens and features that show or use the
+   same information.
+   **Old data** must still work: open and use what existed before the change (the seeded test data `ENV.md` names),
+   not only what you create now. Losing or changing it without the issue asking is 🔴. If there is no such data, say so
+   and mark that case `UNVERIFIED`.
 5. Red CI is a FAIL unless it is clearly unrelated; say so explicitly. You cannot wait for or re-check CI.
 
 ## Evidence

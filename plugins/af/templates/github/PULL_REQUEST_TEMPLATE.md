@@ -12,5 +12,8 @@ Closes #
 <!-- Commands run and tests added. -->
 @TEST_PLAN@
 
+## Backward compatibility
+<!-- Old data this change meets, and each shared thing it modifies: who uses it and how that was checked. -->
+
 ## Notes for the reviewer
 <!-- Trade-offs, follow-ups, anything surprising. -->

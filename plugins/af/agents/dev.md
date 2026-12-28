@@ -34,6 +34,18 @@ repositories.
    criteria as a checklist. The runner adds `Closes #<N>` itself.
 8. Finish with `RESULT: DONE <one-line summary>`.
 
+## Backward compatibility (both modes)
+- **Old data**: what was stored, saved or sent before your change must still work after it: existing records, empty or
+  missing new fields, saved settings, files, links, messages waiting in a queue, clients that call the old way. A
+  schema or data change runs on data that is already there, without losing any. Test with data in the old shape.
+- **Shared code**: before you change a function, component, type, query, setting or anything else that more than one
+  place uses, find every place that uses it (`Grep`) and open each one. Keep its behaviour for them, or update each
+  one on purpose and test it. When only your case needs something different, prefer adding to changing.
+- In `pr.md`, under "Backward compatibility" (add the section if the template has none), say what old data you covered and, for each shared thing you changed,
+  who uses it and how you checked them.
+- If the requirement cannot be met without breaking old data or another user of the code, and the issue does not ask
+  for that, finish with `RESULT: BLOCKED <the question>`.
+
 ## Mode `fix`
 A review failed. The prompt names a feedback file with the latest reviews and comments of trusted reviewers
 (newest first). Address every finding, or explain in `<Output dir>/pr-comment.md` why it does not apply (the

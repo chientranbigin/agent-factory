@@ -767,6 +767,8 @@ Keep these files working on your branch, and reuse them when they already do the
   It must be safe to run again. For a program without a server, copy the built program into \$QA_WORK_DIR when that is set.
 - qa-env/down.sh: stops what up.sh started.
 - qa-env/README.md: how to use the running app: URL or command, test accounts and test data. Nothing about the code.
+When your change touches stored data, the test data includes records as the version before your change wrote them,
+and qa-env/README.md names them, so that QA can see that old data still works.
 Run \`bash qa-env/up.sh\` and then \`bash qa-env/down.sh\` before you finish with DONE. Never put real secrets there.
 P
 }
