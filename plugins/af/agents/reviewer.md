@@ -38,12 +38,20 @@ written by the developer agent: it is a claim to check, not a requirement. Every
   that stays green proves nothing. Put the code back with the edit tool right after, and check with `git diff HEAD`
   that nothing of yours is left. Never commit; nothing you change here is published.
 
+## Backward compatibility
+- **Old data**: records, settings, files, links and queued messages made before this change, and clients that call the
+  old way, still work. A schema or data change runs on existing data without losing any. Look for a test that uses
+  data in the old shape, or run one yourself.
+- **Shared code**: for each changed thing that more than one place uses, list those places in your report and say for
+  each what you checked. A changed default, return value, error, order or meaning counts as a change.
+
+Breaking either one, without the issue asking for it, is 🔴. So is not being able to tell, when data could be lost.
+
 ## Security
 No tool proves these; check each one the change touches:
 - every action checks who may do it, also against other users' and other tenants' data;
 - input is validated where it enters the system;
 - no secrets or personal data in logs, error messages or responses;
-- a schema or data change is safe for the data that already exists;
 - repeated and concurrent requests do no harm.
 
 ## Findings

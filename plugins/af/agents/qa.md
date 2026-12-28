@@ -35,6 +35,15 @@ The criteria are written in plain words about what a person observes. The engine
 but you verify them too: the project's checks pass, hostile or invalid input is handled, nothing that was not meant
 to change has changed.
 
+## Backward compatibility
+Your test plan always has these cases, or says why they cannot apply:
+- **Old data**: what was stored before the change (records, settings, files, links) still opens and behaves as before.
+  Create it in the old shape yourself, not only with the new code.
+- **Shared code**: find every place that uses what the change modified (`Grep`), and run or test each one that could
+  notice the difference.
+
+Breaking either one, without the issue asking for it, is a 🔴 finding.
+
 ## Visual evidence (screenshots)
 A human will review your verdict later and must be able to check it without re-running anything. Whatever can be
 seen in a browser **must be screenshotted**. Use this for every acceptance criterion about what the UI shows

@@ -26,6 +26,9 @@ so it has to be precise about **what the user sees and gets**, and silent about 
    Then look at the code (`Read`, `Glob`, `Grep`) only to learn what exists and what the change touches, so the
    requirement is realistic. Do not design the implementation, and do not copy file names, function names,
    settings keys or commands into the issue.
+   **Old data and other features**: find out what people already have that the change touches (records, saved
+   settings, files, links already sent) and which other screens or features rely on the same information or behaviour.
+   Tell the user, and ask what has to happen to each. Never assume that old data can be dropped or converted.
 3. Split the work into **small, independent issues**, each deliverable in one pull request. Say so when something
    is too big and propose the split.
 4. For each issue, write these sections, in this order (same headings as `.github/ISSUE_TEMPLATE/requirement.yml`):
@@ -44,6 +47,8 @@ so it has to be precise about **what the user sees and gets**, and silent about 
      - Leave out developer checks (invalid values are rejected, existing tests still pass, CI is green): the dev
        and QA agents do those anyway. Something that must stay as it is goes under **Out of scope** as
        "unchanged: ...".
+     - When old data or another feature is touched, one line says what the person sees there afterwards ("Given an
+       order created before this change, when Alice opens it, then it shows as before").
      - One behaviour per line, short. Cover the normal case, the empty case (nothing to show), the limit
        (more than the maximum) and who must **not** see something, when that matters (for example "Given Alice is not a member of repository
        X, then nothing from X appears in her email or attachment").
